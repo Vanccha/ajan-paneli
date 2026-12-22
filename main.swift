@@ -18,14 +18,14 @@ enum Status: CaseIterable {
 
     var label: String {
         switch self {
-        case .waiting: return "Seni bekliyor"
-        case .working: return "Çalışıyor"
-        case .done: return "Bitti"
-        case .failed: return "Hata"
-        case .idle: return "Boşta"
+        case .waiting: return "Needs you"
+        case .working: return "Working"
+        case .done: return "Done"
+        case .failed: return "Failed"
+        case .idle: return "Idle"
         }
     }
-    /// Süre etiketinin ve uyarı halkasının rengi. Kutunun kendi rengi projeye aittir.
+    /// Color of the time badge and the alert ring. The tile's own color belongs to the project.
     var badge: Color {
         switch self {
         case .waiting: return Color(hex: 0xFFC21A)
@@ -38,31 +38,31 @@ enum Status: CaseIterable {
     var needsYou: Bool { self == .waiting || self == .failed }
 }
 
-/// Proje rengi: karakterin rengi + kutunun pastel zemini.
+/// Project color: the character's skin plus the tile's pastel background.
 enum Tint: String, CaseIterable {
-    case turuncu, mavi, yesil, pembe, mor, sari, turkuaz, gri
+    case orange, blue, green, pink, purple, yellow, teal, gray
     var name: String {
         switch self {
-        case .turuncu: return "Turuncu"
-        case .mavi: return "Mavi"
-        case .yesil: return "Yeşil"
-        case .pembe: return "Pembe"
-        case .mor: return "Mor"
-        case .sari: return "Sarı"
-        case .turkuaz: return "Turkuaz"
-        case .gri: return "Gri"
+        case .orange: return "Orange"
+        case .blue: return "Blue"
+        case .green: return "Green"
+        case .pink: return "Pink"
+        case .purple: return "Purple"
+        case .yellow: return "Yellow"
+        case .teal: return "Teal"
+        case .gray: return "Gray"
         }
     }
     var hex: (skin: UInt32, tile: UInt32) {
         switch self {
-        case .turuncu: return (0xD97757, 0xFFDAC7)
-        case .mavi: return (0x4A8BEF, 0xC5DEFF)
-        case .yesil: return (0x45AB70, 0xC4EDCF)
-        case .pembe: return (0xE8699C, 0xFFD0E1)
-        case .mor: return (0x9270E3, 0xDED0FF)
-        case .sari: return (0xDFA01C, 0xFFEBAD)
-        case .turkuaz: return (0x22A3A8, 0xBCEBEA)
-        case .gri: return (0x7D8398, 0xDDE0EA)
+        case .orange: return (0xD97757, 0xFFDAC7)
+        case .blue: return (0x4A8BEF, 0xC5DEFF)
+        case .green: return (0x45AB70, 0xC4EDCF)
+        case .pink: return (0xE8699C, 0xFFD0E1)
+        case .purple: return (0x9270E3, 0xDED0FF)
+        case .yellow: return (0xDFA01C, 0xFFEBAD)
+        case .teal: return (0x22A3A8, 0xBCEBEA)
+        case .gray: return (0x7D8398, 0xDDE0EA)
         }
     }
     var skin: Color { Color(hex: hex.skin) }
@@ -70,21 +70,21 @@ enum Tint: String, CaseIterable {
 }
 
 enum Kind: String, CaseIterable {
-    case klasik, kedi, tavsan, ayi, robot, hayalet
+    case classic, cat, bunny, bear, robot, ghost
     var name: String {
         switch self {
-        case .klasik: return "Klasik"
-        case .kedi: return "Kedi"
-        case .tavsan: return "Tavşan"
-        case .ayi: return "Ayı"
+        case .classic: return "Classic"
+        case .cat: return "Cat"
+        case .bunny: return "Bunny"
+        case .bear: return "Bear"
         case .robot: return "Robot"
-        case .hayalet: return "Hayalet"
+        case .ghost: return "Ghost"
         }
     }
 }
 
 struct Agent: Identifiable {
-    let id: String               // Claude oturum kimliği
+    let id: String               // Claude session id
     var name: String
     var project: String
     var status: Status = .idle
@@ -92,16 +92,16 @@ struct Agent: Identifiable {
     var activity = ""
     var pid: Int32?
     var subagents: Set<String> = []
-    var waiter = ""              // izni isteyen alt ajan (ana ajan için boş)
-    var listedWaiting = false    // bu bekleyişi Claude'un listesi de gördü mü
+    var waiter = ""              // subagent that asked for permission (empty for the main agent)
+    var listedWaiting = false    // whether Claude's own list has seen this wait too
 
     var detail: String {
         switch status {
-        case .waiting: return activity.isEmpty ? "Senden yanıt bekliyor" : activity
-        case .working: return activity.isEmpty ? "Çalışıyor" : activity
-        case .done: return "Yanıtını bitirdi, bakmanı bekliyor"
-        case .failed: return "API hatası nedeniyle durdu"
-        case .idle: return "Yeni iş bekliyor"
+        case .waiting: return activity.isEmpty ? "Waiting for your answer" : activity
+        case .working: return activity.isEmpty ? "Working" : activity
+        case .done: return "Finished, ready for you to look"
+        case .failed: return "Stopped by an API error"
+        case .idle: return "Ready for a new task"
         }
     }
 }
@@ -109,33 +109,33 @@ struct Agent: Identifiable {
 func projectName(_ cwd: String) -> String {
     var path = cwd
     if let r = path.range(of: "/.claude/worktrees/") { path = String(path[..<r.lowerBound]) }
-    if path.contains("/scratch-workspaces/") { return "Klasörsüz" }
-    if path == NSHomeDirectory() { return "Ana klasör" }
+    if path.contains("/scratch-workspaces/") { return "No folder" }
+    if path == NSHomeDirectory() { return "Home folder" }
     let last = (path as NSString).lastPathComponent
-    return last.isEmpty ? "Klasörsüz" : last
+    return last.isEmpty ? "No folder" : last
 }
 
 func describe(_ tool: String, _ input: [String: Any]) -> String {
     let file = ((input["file_path"] as? String ?? input["notebook_path"] as? String ?? "") as NSString).lastPathComponent
     switch tool {
-    case "Bash": return (input["description"] as? String) ?? "Komut çalıştırıyor"
-    case "Edit", "Write", "NotebookEdit": return "\(file) dosyasını yazıyor"
-    case "Read": return "\(file) dosyasını okuyor"
-    case "Grep", "Glob": return "Kodda arıyor"
-    case "WebSearch", "WebFetch": return "Web'de araştırıyor"
-    case "Agent", "Task": return "Alt ajan çalıştırıyor"
-    default: return tool.hasPrefix("mcp__") ? "Bağlı bir aracı kullanıyor" : "\(tool) kullanıyor"
+    case "Bash": return (input["description"] as? String) ?? "Running a command"
+    case "Edit", "Write", "NotebookEdit": return "Writing \(file)"
+    case "Read": return "Reading \(file)"
+    case "Grep", "Glob": return "Searching the code"
+    case "WebSearch", "WebFetch": return "Searching the web"
+    case "Agent", "Task": return "Running a subagent"
+    default: return tool.hasPrefix("mcp__") ? "Using a connected tool" : "Using \(tool)"
     }
 }
 
 func request(_ tool: String, _ input: [String: Any]) -> String {
     let file = ((input["file_path"] as? String ?? "") as NSString).lastPathComponent
     switch tool {
-    case "AskUserQuestion": return "Sana bir soru soruyor"
-    case "ExitPlanMode": return "Planını onaylamanı bekliyor"
-    case "Bash": return "İzin istiyor: " + (input["command"] as? String ?? "komut").replacingOccurrences(of: "\n", with: " ").prefix(120)
-    case "Edit", "Write", "NotebookEdit": return "\(file) dosyasını yazmak için izin istiyor"
-    default: return tool.hasPrefix("mcp__") ? "Bağlı bir araç için izin istiyor" : "\(tool) için izin istiyor"
+    case "AskUserQuestion": return "Asking you a question"
+    case "ExitPlanMode": return "Waiting for you to approve the plan"
+    case "Bash": return "Asks to run: " + (input["command"] as? String ?? "command").replacingOccurrences(of: "\n", with: " ").prefix(120)
+    case "Edit", "Write", "NotebookEdit": return "Asks to write \(file)"
+    default: return tool.hasPrefix("mcp__") ? "Asks to use a connected tool" : "Asks to use \(tool)"
     }
 }
 
@@ -145,17 +145,17 @@ final class Store: ObservableObject {
             changed()
         }
     }
-    @Published var compact: Bool { didSet { defaults.set(compact, forKey: "kucuk") } }
+    @Published var compact: Bool { didSet { defaults.set(compact, forKey: "compact") } }
     @Published var editing = false
     @Published var selected: String?
     @Published var hovered: String?
     @Published private var tints: [String: String]
     @Published private var kinds: [String: String]
     private var order: [String]
-    /// Hook'tan duyulan ama Claude'un listesinde henüz görülmeyen oturumlar.
+    /// Sessions heard from a hook but not yet seen in Claude's list.
     private var unlisted: [String: Agent] = [:]
     private var lastEvent: [String: Date] = [:]
-    /// Yeni kapanan oturumlar: Claude'un listesi onları birkaç saniye daha gösterebilir.
+    /// Sessions that just closed: Claude's list may still show them for a few seconds.
     private var ended: [String: Date] = [:]
     var changed: () -> Void = {}
     var alert: (Agent) -> Void = { _ in }
@@ -165,43 +165,43 @@ final class Store: ObservableObject {
 
     init(_ d: UserDefaults) {
         defaults = d
-        compact = d.object(forKey: "kucuk") as? Bool ?? true
-        tints = d.dictionary(forKey: "renkler") as? [String: String] ?? [:]
-        kinds = d.dictionary(forKey: "karakterler") as? [String: String] ?? [:]
-        order = d.stringArray(forKey: "oturumSirasi") ?? []
+        compact = d.object(forKey: "compact") as? Bool ?? true
+        tints = d.dictionary(forKey: "colors") as? [String: String] ?? [:]
+        kinds = d.dictionary(forKey: "characters") as? [String: String] ?? [:]
+        order = d.stringArray(forKey: "order") ?? []
     }
 
-    // MARK: Görünüm seçimleri
+    // MARK: Appearance
 
-    func tint(_ a: Agent) -> Tint { Tint(rawValue: tints[a.project] ?? "") ?? .turuncu }
-    func kind(_ a: Agent) -> Kind { Kind(rawValue: kinds[a.id] ?? "") ?? .klasik }
-    func setTint(_ t: Tint, _ a: Agent) { tints[a.project] = t.rawValue; defaults.set(tints, forKey: "renkler") }
-    func setKind(_ k: Kind, _ a: Agent) { kinds[a.id] = k.rawValue; defaults.set(kinds, forKey: "karakterler") }
+    func tint(_ a: Agent) -> Tint { Tint(rawValue: tints[a.project] ?? "") ?? .orange }
+    func kind(_ a: Agent) -> Kind { Kind(rawValue: kinds[a.id] ?? "") ?? .classic }
+    func setTint(_ t: Tint, _ a: Agent) { tints[a.project] = t.rawValue; defaults.set(tints, forKey: "colors") }
+    func setKind(_ k: Kind, _ a: Agent) { kinds[a.id] = k.rawValue; defaults.set(kinds, forKey: "characters") }
     func move(_ id: String, to i: Int) {
         guard let from = agents.firstIndex(where: { $0.id == id }), agents.indices.contains(i), from != i else { return }
         var list = agents
         list.insert(list.remove(at: from), at: i)
         agents = list
         order = list.map(\.id)
-        defaults.set(order, forKey: "oturumSirasi")
+        defaults.set(order, forKey: "order")
     }
 
-    /// Yeni oturuma, projesinde kullanılmayan bir karakter; yeni projeye, kullanılmayan bir renk ver.
+    /// Give a new session a character unused in its project, and a new project an unused color.
     private func dress(_ a: Agent, among list: [Agent]) {
         if tints[a.project] == nil {
             let open = Set(list.filter { $0.project != a.project }.map { tint($0) })
             let known = Set(tints.values)
-            let t = Tint.allCases.first { !known.contains($0.rawValue) } ?? Tint.allCases.first { !open.contains($0) } ?? .gri
+            let t = Tint.allCases.first { !known.contains($0.rawValue) } ?? Tint.allCases.first { !open.contains($0) } ?? .gray
             setTint(t, a)
         }
         if kinds[a.id] == nil {
             if kinds.count > 200 { kinds = kinds.filter { k, _ in list.contains { $0.id == k } } }
             let used = Set(list.filter { $0.project == a.project && $0.id != a.id }.map { kind($0) })
-            setKind(Kind.allCases.first { !used.contains($0) } ?? .klasik, a)
+            setKind(Kind.allCases.first { !used.contains($0) } ?? .classic, a)
         }
     }
 
-    // MARK: Gerçek durum
+    // MARK: Live state
 
     private func set(_ a: inout Agent, _ s: Status) {
         guard a.status != s else { return }
@@ -210,7 +210,7 @@ final class Store: ObservableObject {
         if s != .waiting { a.listedWaiting = false; a.waiter = "" }
     }
 
-    /// Claude Code hook'undan gelen olay.
+    /// An event from a Claude Code hook.
     func apply(_ e: [String: Any]) {
         guard let id = e["session_id"] as? String, let event = e["hook_event_name"] as? String else { return }
         let i = agents.firstIndex { $0.id == id }
@@ -221,13 +221,13 @@ final class Store: ObservableObject {
         lastEvent[id] = Date()
         let sub = e["agent_id"] as? String ?? ""
         let tool = e["tool_name"] as? String ?? "", input = e["tool_input"] as? [String: Any] ?? [:]
-        // Ana ajan bitmişken arkada süren alt ajan, durumu yeniden "çalışıyor" yapmasın;
-        // başka bir ajanın hareketi de bekleyen izni kapatmasın.
+        // A subagent still running after the main agent finished must not flip the state back to working,
+        // and another agent's activity must not clear a pending permission.
         let speaks = a.status == .waiting ? a.waiter == sub : (sub.isEmpty || a.status == .working)
 
         switch event {
         case "UserPromptSubmit":
-            a.activity = "İsteğini okuyor"
+            a.activity = "Reading your request"
             set(&a, .working)
         case "PreToolUse" where tool == "AskUserQuestion", "PermissionRequest":
             a.activity = request(tool, input)
@@ -237,7 +237,7 @@ final class Store: ObservableObject {
             a.activity = describe(tool, input)
             set(&a, .working)
         case "PostToolUse" where speaks, "PostToolUseFailure" where speaks:
-            if a.status == .waiting { a.activity = "Devam ediyor" }
+            if a.status == .waiting { a.activity = "Carrying on" }
             set(&a, .working)
         case "Stop": set(&a, .done)
         case "StopFailure": set(&a, .failed)
@@ -257,7 +257,7 @@ final class Store: ObservableObject {
         if i != nil && a.status != before { alert(a) }
     }
 
-    /// `claude agents --json` çıktısı: hangi oturumların açık olduğunu o belirler, kaçan durumları düzeltir.
+    /// Output of `claude agents --json`: decides which sessions are open and repairs missed states.
     func merge(_ list: [[String: Any]], polledAt: Date) {
         ended = ended.filter { Date().timeIntervalSince($0.value) < 15 }
         var next: [Agent] = [], alerts: [Agent] = []
@@ -267,24 +267,24 @@ final class Store: ObservableObject {
             let known = agents.first { $0.id == id } ?? unlisted[id]
             var a = known ?? Agent(id: id, name: project, project: project)
             let isNew = !agents.contains { $0.id == id }, before = a.status
-            // Oturum içinde klasör değişse de proje ve rengi sabit kalsın.
+            // Keep the project and its color even if the folder changes mid-session.
             if isNew { a.project = project }
             if let n = item["name"] as? String, !n.isEmpty { a.name = n }
             a.pid = (item["pid"] as? NSNumber)?.int32Value
             let state = item["status"] as? String ?? item["state"] as? String ?? ""
             if known == nil, let ms = item["startedAt"] as? Double { a.since = Date(timeIntervalSince1970: ms / 1000) }
-            // Az önce hook haberi geldiyse o daha yenidir.
+            // If a hook has just reported, that is newer.
             if lastEvent[id].map({ polledAt.timeIntervalSince($0) > 1 }) ?? true {
                 switch state {
                 case "busy", "working":
-                    // Masaüstü uygulaması beklerken de "busy" diyebilir; yalnızca liste de beklemeyi gördüyse kapat.
+                    // The desktop app can report "busy" while waiting; only clear the wait if the list saw it too.
                     if a.status != .waiting || a.listedWaiting {
                         if a.status != .working { a.activity = "" }
                         set(&a, .working)
                     }
                 case "waiting", "blocked":
                     if a.status != .waiting {
-                        a.activity = (item["waitingFor"] as? String) == "permission prompt" ? "Senden izin bekliyor" : ""
+                        a.activity = (item["waitingFor"] as? String) == "permission prompt" ? "Waiting for your permission" : ""
                     }
                     set(&a, .waiting)
                     a.listedWaiting = true
@@ -299,7 +299,7 @@ final class Store: ObservableObject {
             if !isNew && a.status != before { alerts.append(a) }
             next.append(a)
         }
-        // Var olanlar yerinde kalır; yeniler kayıtlı sıraya göre, yoksa sona eklenir.
+        // Existing tiles stay put; new ones follow the saved order, or go last.
         let shown = agents.map(\.id)
         func rank(_ a: Agent) -> Int { shown.firstIndex(of: a.id) ?? (1000 + (order.firstIndex(of: a.id) ?? 1000)) }
         next = next.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
@@ -312,7 +312,7 @@ final class Store: ObservableObject {
         alerts.forEach(alert)
     }
 
-    // MARK: Etkileşim
+    // MARK: Interaction
 
     var focus: Agent? {
         agents.first { $0.id == hovered } ?? agents.first { $0.status == .waiting }
@@ -326,14 +326,14 @@ final class Store: ObservableObject {
         guard compact else { editing = true; selected = id; return }
         transition { self.compact = false; self.editing = true; self.selected = id }
     }
-    /// Görünüm değişimi; pencere bunu kısa bir geçişle sarar.
+    /// View change; the window wraps it in a short transition.
     var transition: (@escaping () -> Void) -> Void = { $0() }
     func setCompact(_ on: Bool) {
         guard compact != on else { return }
         transition { self.hovered = nil; self.compact = on }
     }
 
-    /// Tıklama: oturumun uygulamasını öne getirir, biteni "görüldü" sayar.
+    /// Click: brings the session's app forward and marks a finished one as seen.
     func activate(_ id: String) {
         guard let i = agents.firstIndex(where: { $0.id == id }) else { return }
         open(agents[i])
@@ -344,19 +344,19 @@ final class Store: ObservableObject {
         func a(_ n: String, _ p: String, _ s: Status, _ ago: Double, _ act: String = "", _ subs: Set<String> = []) -> Agent {
             Agent(id: p + "/" + n, name: n, project: p, status: s, since: .init(timeIntervalSinceNow: -ago), activity: act, subagents: subs)
         }
-        agents = [a("Ödeme akışı", "magaza-web", .waiting, 48, "İzin istiyor: npm install stripe"),
-                  a("Testleri düzelt", "api-sunucu", .working, 252, "npm test çalıştırıyor", ["1", "2", "3"]),
-                  a("Giriş ekranı", "mobil-app", .working, 67), a("Belgeleri güncelle", "api-sunucu", .done, 190),
-                  a("Veri taşıma", "magaza-web", .failed, 520), a("Logo varyasyonları", "marka", .idle, 11520)]
+        agents = [a("Checkout flow", "shop-web", .waiting, 48, "Asks to run: npm install stripe"),
+                  a("Fix the tests", "api-server", .working, 252, "Running npm test", ["1", "2", "3"]),
+                  a("Login screen", "mobile-app", .working, 67), a("Update the docs", "api-server", .done, 190),
+                  a("Data migration", "shop-web", .failed, 520), a("Logo variations", "brand", .idle, 11520)]
         for x in agents { dress(x, among: agents) }
     }
 }
 
-// MARK: - Karakterler
+// MARK: - Characters
 
-let critterLoop = 3.6         // saniye
+let critterLoop = 3.6         // seconds
 
-/// 16x16 hücrelik ızgarada karakterin parçaları.
+/// The character's parts on a 16x16 grid.
 func critterPixels(_ kind: Kind, _ status: Status, skin: Color, t: Double, extras: Bool = true) -> [(CGRect, Color)] {
     var out: [(CGRect, Color)] = []
     let failed = status == .failed
@@ -364,7 +364,7 @@ func critterPixels(_ kind: Kind, _ status: Status, skin: Color, t: Double, extra
     let dark = Color(hex: 0x2A1A1F)
     var dy = 2.0
     switch status {
-    case .waiting:                           // iki zıplayış, kısa mola
+    case .waiting:                           // two hops, then a short break
         let k = t.truncatingRemainder(dividingBy: 1.8)
         if k < 1.0 { dy -= 2.2 * abs(sin(k * 2 * .pi)) }
     case .working: dy += sin(t * 5 * w) * 0.2
@@ -373,27 +373,27 @@ func critterPixels(_ kind: Kind, _ status: Status, skin: Color, t: Double, extra
     case .failed: break
     }
     func add(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ color: Color) {
-        // Hata: sırtüstü devrilmiş
+        // Failed: flipped on its back
         out.append((CGRect(x: x, y: failed ? 16 - y - h : y + dy, width: w, height: h), color))
     }
-    // Kulaklar ve tepe
+    // Ears and top
     let inner = Color.white.opacity(0.45)
     switch kind {
-    case .klasik: break
-    case .kedi:
+    case .classic: break
+    case .cat:
         for x in [4.0, 9.6] { add(x, 3, 2.4, 1.1, skin) }
         add(4, 2, 1.2, 1.1, skin); add(10.8, 2, 1.2, 1.1, skin)
-    case .tavsan:
+    case .bunny:
         for x in [4.9, 9.2] { add(x, 0.6, 1.9, 3.5, skin); add(x + 0.6, 1.4, 0.7, 2.2, inner) }
-    case .ayi:
+    case .bear:
         for x in [3.4, 10.2] { add(x, 2.7, 2.4, 2, skin); add(x + 0.7, 3.3, 1, 0.8, inner) }
     case .robot:
         add(7.6, 2.2, 0.8, 1.9, skin)
         add(7.1, 1.0, 1.8, 1.4, Color(hex: sin(t * 2 * w) > 0 ? 0xFFD54A : 0xFFF1B8))
-    case .hayalet: add(5, 3, 6, 1.1, skin)
+    case .ghost: add(5, 3, 6, 1.1, skin)
     }
-    // Bacaklar
-    if kind == .hayalet {
+    // Legs
+    if kind == .ghost {
         for (i, x) in [4.0, 6.9, 9.8].enumerated() {
             add(x, 9.9, 2.2, 1.5 + (sin(t * 2 * w + Double(i) * 2) + 1) * 0.35, skin)
         }
@@ -403,8 +403,8 @@ func critterPixels(_ kind: Kind, _ status: Status, skin: Color, t: Double, extra
             add(x, 9.9, 1, 2.1 - kick, skin)
         }
     }
-    add(4, 4, 8, 6, skin)                    // gövde
-    // Kollar
+    add(4, 4, 8, 6, skin)                    // body
+    // Arms
     let tap = status == .working ? (sin(t * 8 * w) > 0 ? 0.6 : 0) : 0
     let wave = status == .waiting ? (sin(t * 6 * w) > 0 ? 0.7 : 0) : 0
     add(2, 6 + tap, 2.1, 2, skin)
@@ -414,10 +414,10 @@ func critterPixels(_ kind: Kind, _ status: Status, skin: Color, t: Double, extra
     } else {
         add(11.9, 6 + (status == .working ? 0.6 - tap : 0), 2.1, 2, skin)
     }
-    // Yüz
+    // Face
     if kind == .robot { add(4.7, 4.8, 6.6, 3.2, .white.opacity(0.4)) }
-    if kind == .ayi { add(6.8, 7.2, 2.4, 1.7, .white.opacity(0.45)); add(7.5, 7.2, 1, 0.7, dark) }
-    if kind == .kedi || kind == .tavsan { add(7.6, 7.4, 0.8, 0.7, Color(hex: 0xFFC2CC)) }
+    if kind == .bear { add(6.8, 7.2, 2.4, 1.7, .white.opacity(0.45)); add(7.5, 7.2, 1, 0.7, dark) }
+    if kind == .cat || kind == .bunny { add(7.6, 7.4, 0.8, 0.7, Color(hex: 0xFFC2CC)) }
     let s = 0.8
     for cx in [5.9, 10.1] {
         switch status {
@@ -437,15 +437,15 @@ func critterPixels(_ kind: Kind, _ status: Status, skin: Color, t: Double, extra
     }
     guard extras else { return out }
     switch status {
-    case .working:                           // dizüstü bilgisayar
+    case .working:                           // laptop
         add(4.4, 9.0, 7.2, 3.2, Color(hex: 0x4A4F6A))
         add(7.4, 10.1, 1.2, 1, Color(hex: 0xBFD8FF))
         add(3.2, 12.2, 9.6, 0.8, Color(hex: 0x8C93AD))
-    case .waiting:                           // ünlem
+    case .waiting:                           // exclamation mark
         let red = Color(hex: 0xE0203F)
         out.append((.init(x: 1, y: 1.4, width: 1.5, height: 3.2), red))
         out.append((.init(x: 1, y: 5.2, width: 1.5, height: 1.4), red))
-    case .done:                              // onay
+    case .done:                              // check mark
         for (x, y) in [(11.8, 2.4), (12.7, 3.3), (13.6, 2.4), (14.5, 1.5)] {
             out.append((.init(x: x, y: y, width: 1, height: 1), Color(hex: 0x167A45)))
         }
@@ -481,7 +481,7 @@ struct CritterLook: Hashable {
     }
 
     private static var cache: [CritterLook: [CGImage]] = [:]
-    /// Bir turun bütün kareleri; bir kez çizilir, animasyonu sonra grafik katmanı oynatır.
+    /// Every frame of one loop, drawn once; the graphics layer plays it from then on.
     var frames: [CGImage] {
         if let f = Self.cache[self] { return f }
         let px = Int(width * 2), n = Int(critterLoop * 12)
@@ -499,7 +499,7 @@ struct CritterLook: Hashable {
     }
 }
 
-/// Tıklamaları SwiftUI'a bırakan, katman animasyonlu görünüm.
+/// A layer-animated view that leaves clicks to SwiftUI.
 class LoopView: NSView {
     var animation: CAAnimation? { didSet { restart() } }
     private var watch: NSObjectProtocol?
@@ -507,18 +507,18 @@ class LoopView: NSView {
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
     func restart() {
-        layer?.removeAnimation(forKey: "dongu")
-        if let a = animation { layer?.add(a, forKey: "dongu") }
+        layer?.removeAnimation(forKey: "loop")
+        if let a = animation { layer?.add(a, forKey: "loop") }
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let w = watch { NotificationCenter.default.removeObserver(w); watch = nil }
         guard let window else { return }
         restart()
-        // Panel gizlenip açıldığında animasyon düşmüşse yeniden başlat.
+        // Restart the animation if it was dropped while the panel was hidden.
         watch = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                        object: window, queue: .main) { [weak self] _ in
-            if self?.layer?.animation(forKey: "dongu") == nil { self?.restart() }
+            if self?.layer?.animation(forKey: "loop") == nil { self?.restart() }
         }
     }
     deinit { if let w = watch { NotificationCenter.default.removeObserver(w) } }
@@ -548,10 +548,10 @@ struct CritterLayer: NSViewRepresentable {
 }
 
 struct Critter: View {
-    /// Önizleme görüntüsü alınırken katman yerine doğrudan çizilir.
+    /// When capturing previews, draw directly instead of using a layer.
     static var plain = false
     static var plainTime = 0.3
-    private let clock = Critter.plainTime   // değişince görünüm yeniden çizilir
+    private let clock = Critter.plainTime   // a change redraws the view
     init(kind: Kind, status: Status, skin: Color, width: CGFloat = 44, phase: Double = 0, sticker: Bool = false, extras: Bool = true) {
         self.kind = kind; self.status = status; self.skin = skin; self.width = width
         self.phase = phase; self.sticker = sticker; self.extras = extras
@@ -561,7 +561,7 @@ struct Critter: View {
     let skin: Color
     var width: CGFloat = 44
     var phase: Double = 0
-    var sticker = false      // masaüstünde her zeminde seçilsin diye beyaz kenar
+    var sticker = false      // white outline so it stands out on any wallpaper
     var extras = true
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
@@ -576,7 +576,7 @@ struct Critter: View {
     }
 }
 
-/// Seni bekleyen kutunun çevresinde yanıp sönen halka.
+/// The pulsing ring around a tile that needs you.
 struct PulseRing: NSViewRepresentable {
     let color: Color, still: Bool
     func makeNSView(context: Context) -> LoopView { LoopView(frame: .zero) }
@@ -596,7 +596,7 @@ struct PulseRing: NSViewRepresentable {
     }
 }
 
-// MARK: - Kutular
+// MARK: - Tiles
 
 func rounded(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: size, weight: weight, design: .rounded) }
 
@@ -610,9 +610,9 @@ struct KeyPress: ButtonStyle {
 
 func elapsed(_ since: Date, now: Date) -> String {
     let s = max(0, Int(now.timeIntervalSince(since)))
-    if s >= 86400 { return "\(s / 86400) gün" }
+    if s >= 86400 { return "\(s / 86400) d" }
     return s < 3600 ? String(format: "%d:%02d", s / 60, s % 60)
-                    : String(format: "%d sa", s / 3600)
+                    : String(format: "%d h", s / 3600)
 }
 
 let tile = CGSize(width: 114, height: 128)
@@ -646,7 +646,7 @@ struct TileFace: View {
                                         phase: Double($0) * 0.4, extras: false)
                             }
                         }
-                        .help("\(agent.subagents.count) alt ajan çalışıyor")
+                        .help("\(agent.subagents.count) subagents working")
                     }
                 }
                 .padding(.trailing, -3)
@@ -664,7 +664,7 @@ struct TileFace: View {
         .frame(width: tile.width, height: tile.height)
         .background(shape.fill(tint.tile))
         .overlay {
-            // Seni bekleyen ajan: kutunun dışında yanıp sönen halka
+            // Needs you: a pulsing ring outside the tile
             if s.needsYou {
                 if Critter.plain {
                     RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(s.badge, lineWidth: 2.5).padding(-4)
@@ -682,7 +682,7 @@ struct TileFace: View {
     }
 }
 
-/// Normalde tuş; düzenleme modunda sallanır, sürüklenince yer değiştirir, tıklanınca özelleştirme açılır.
+/// A button normally; in edit mode it wiggles, drags to a new place, and a click opens customization.
 struct TileGrid: View {
     @ObservedObject var store: Store
     @State private var drag: (id: String, start: CGPoint, now: CGPoint)?
@@ -734,14 +734,14 @@ struct TileGrid: View {
                 .buttonStyle(KeyPress())
                 .onHover { store.hover(a.id, $0) }
                 .contextMenu {
-                    Button("Rengini ve karakterini değiştir") { store.customize(a.id) }
-                    Button("Kutuların yerini düzenle") { store.customize(nil) }
+                    Button("Change color and character") { store.customize(a.id) }
+                    Button("Rearrange tiles") { store.customize(nil) }
                 }
         }
     }
 }
 
-// MARK: - Özelleştirme
+// MARK: - Customizing
 
 struct Customizer: View {
     let agent: Agent
@@ -760,7 +760,7 @@ struct Customizer: View {
             HStack(alignment: .top, spacing: 18) {
                 TileFace(agent: agent, store: store).padding(4)
                 VStack(alignment: .leading, spacing: 12) {
-                    title("Proje rengi", "Tüm \(agent.project) ajanları")
+                    title("Project color", "All \(agent.project) agents")
                     LazyVGrid(columns: Array(repeating: .init(.fixed(34), spacing: 10), count: 4), alignment: .leading, spacing: 10) {
                         ForEach(Tint.allCases, id: \.self) { t in
                             Button { store.setTint(t, agent) } label: {
@@ -776,7 +776,7 @@ struct Customizer: View {
                 .padding(.top, 4)
             }
             VStack(alignment: .leading, spacing: 10) {
-                title("Karakter", "Yalnızca bu ajan")
+                title("Character", "Only this agent")
                 HStack(spacing: 6) {
                     ForEach(Kind.allCases, id: \.self) { k in
                         let on = k == kind
@@ -830,9 +830,9 @@ struct PanelView: View {
     var summary: String {
         let n = store.agents.filter { $0.status.needsYou }.count
         let w = store.agents.filter { $0.status == .working }.count
-        if n > 0 { return "\(n) ajan seni bekliyor" }
-        if store.agents.isEmpty { return "Açık oturum yok" }
-        return w > 0 ? "\(w) ajan çalışıyor" : "Çalışan ajan yok"
+        if n > 0 { return "\(n) \(n == 1 ? "agent needs" : "agents need") you" }
+        if store.agents.isEmpty { return "No open sessions" }
+        return w > 0 ? "\(w) \(w == 1 ? "agent" : "agents") working" : "No agents working"
     }
 
     var body: some View {
@@ -846,21 +846,21 @@ struct PanelView: View {
     var header: some View {
         HStack(spacing: 4) {
             if store.selected != nil {
-                ToolButton(symbol: "chevron.left", title: "Geri") { store.selected = nil }.padding(.leading, -6)
+                ToolButton(symbol: "chevron.left", title: "Back") { store.selected = nil }.padding(.leading, -6)
             }
-            Text(store.editing ? "Özelleştir" : summary).font(rounded(14, .bold)).foregroundStyle(.white)
+            Text(store.editing ? "Customize" : summary).font(rounded(14, .bold)).foregroundStyle(.white)
             Spacer()
             if store.editing {
                 Button { store.selected = nil; store.editing = false } label: {
-                    Text("Tamam").font(rounded(12, .bold)).foregroundStyle(Color.ink)
+                    Text("Done").font(rounded(12, .bold)).foregroundStyle(Color.ink)
                         .padding(.horizontal, 12).frame(height: 24)
                         .background(Capsule().fill(.white)).contentShape(Capsule())
                 }
                 .buttonStyle(KeyPress())
             } else {
-                ToolButton(symbol: "paintbrush.fill", title: "Özelleştir") { store.customize(nil) }
-                ToolButton(symbol: "arrow.down.right.and.arrow.up.left", title: "Küçült") { store.setCompact(true) }
-                ToolButton(symbol: "xmark", title: "Gizle") { hide() }
+                ToolButton(symbol: "paintbrush.fill", title: "Customize") { store.customize(nil) }
+                ToolButton(symbol: "arrow.down.right.and.arrow.up.left", title: "Shrink") { store.setCompact(true) }
+                ToolButton(symbol: "xmark", title: "Hide") { hide() }
             }
         }
         .frame(height: 24).padding(.leading, 6)
@@ -874,8 +874,8 @@ struct PanelView: View {
             } else {
                 if store.agents.isEmpty {
                     VStack(spacing: 8) {
-                        Critter(kind: .klasik, status: .idle, skin: Tint.turuncu.skin, width: 60, sticker: true)
-                        Text("Claude Code'da bir oturum başlat, burada belirsin")
+                        Critter(kind: .classic, status: .idle, skin: Tint.orange.skin, width: 60, sticker: true)
+                        Text("Start a Claude Code session and it shows up here")
                             .font(rounded(12, .semibold)).foregroundStyle(.white.opacity(0.85))
                     }
                     .frame(maxWidth: .infinity, minHeight: tile.height)
@@ -884,13 +884,13 @@ struct PanelView: View {
                 }
                 HStack(spacing: 6) {
                     if store.editing {
-                        Text("Yerini değiştirmek için sürükle, renk ve karakter için tıkla")
+                        Text("Drag to rearrange, click to change color and character")
                             .foregroundStyle(.white.opacity(0.8))
                     } else if let a = store.focus {
                         Text(a.name).fontWeight(.bold).foregroundStyle(.white).layoutPriority(1)
                         Text(a.detail).foregroundStyle(.white.opacity(0.75))
                     } else {
-                        Text("Seni bekleyen bir şey yok").foregroundStyle(.white.opacity(0.75))
+                        Text("Nothing needs you right now").foregroundStyle(.white.opacity(0.75))
                     }
                 }
                 .font(rounded(11)).lineLimit(1)
@@ -903,11 +903,11 @@ struct PanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
     }
 
-    /// Küçük görünüm: zemin yok, yalnızca karakterler. Ad ve büyütme düğmesi üzerine gelince çıkar.
+    /// Compact view: no background, only the characters. Name and expand button appear on hover.
     var strip: some View {
             HStack(spacing: 4) {
                 if store.agents.isEmpty {
-                    Critter(kind: .klasik, status: .idle, skin: Tint.turuncu.skin, width: 46, sticker: true)
+                    Critter(kind: .classic, status: .idle, skin: Tint.orange.skin, width: 46, sticker: true)
                 }
                 ForEach(store.agents) { a in
                     Critter(kind: store.kind(a), status: a.status, skin: store.tint(a).skin,
@@ -921,7 +921,7 @@ struct PanelView: View {
                         .accessibilityLabel("\(a.name), \(a.project), \(a.status.label)")
                         .accessibilityAddTraits(.isButton)
                 }
-                ToolButton(symbol: "arrow.up.left.and.arrow.down.right", title: "Büyüt", solid: true) {
+                ToolButton(symbol: "arrow.up.left.and.arrow.down.right", title: "Expand", solid: true) {
                     store.setCompact(false)
                 }
                 .opacity(overStrip ? 1 : 0)
@@ -941,19 +941,19 @@ struct PanelView: View {
             }
             .padding(8)
         .contextMenu {
-            Button("Büyüt") { store.setCompact(false) }
-            Button("Özelleştir") { store.customize(nil) }
-            Button("Gizle") { hide() }
+            Button("Expand") { store.setCompact(false) }
+            Button("Customize") { store.customize(nil) }
+            Button("Hide") { hide() }
         }
     }
 }
 
-// MARK: - Claude bağlantısı
+// MARK: - Claude connection
 
-/// Hook'ların haber bıraktığı yerel soket. Yalnızca bu kullanıcı erişebilir, diske bir şey yazılmaz.
+/// Local socket the hooks report to. Only this user can reach it and nothing is written to disk.
 final class EventSocket {
     static var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AjanPaneli")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AgentPanel")
     }
     private let fd: Int32
 
@@ -992,10 +992,10 @@ final class EventSocket {
     }
 }
 
-/// Claude'un kendi oturum listesini düzenli okur.
+/// Reads Claude's own session list at regular intervals.
 final class Poller {
     let store: Store
-    private let queue = DispatchQueue(label: "liste")
+    private let queue = DispatchQueue(label: "sessions")
     private var running = false, again = false
     private var next = Date.distantPast
     private var timer: Timer?
@@ -1004,7 +1004,7 @@ final class Poller {
 
     func start() {
         store.needsPoll = { [weak self] in
-            // Oturum listeye birkaç yüz ms sonra yazılabildiği için iki kez bak.
+            // The session can reach the list a few hundred ms late, so look twice.
             for d in [0.3, 2.0] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { self?.poll() } }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -1043,7 +1043,7 @@ final class Poller {
                 if p.terminationStatus == 0 { list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] }
             }
             DispatchQueue.main.async {
-                // Komut başarısızsa eldeki bilgiyi koru.
+                // If the command failed, keep what we have.
                 if let list { self.store.merge(list, polledAt: started) }
                 self.running = false
                 self.next = Date().addingTimeInterval(self.store.agents.contains { $0.status == .waiting } ? 2 : 10)
@@ -1053,7 +1053,7 @@ final class Poller {
     }
 }
 
-/// Oturumun çalıştığı uygulama: süreç zincirinde yukarı çıkıp ilk normal uygulamayı bulur (Terminal, Claude, VS Code…).
+/// The app a session runs in: walks up the process chain to the first regular app (Terminal, Claude, VS Code…).
 func owner(_ pid: Int32?) -> NSRunningApplication? {
     var p = pid ?? 0
     for _ in 0..<15 where p > 1 {
@@ -1066,7 +1066,7 @@ func owner(_ pid: Int32?) -> NSRunningApplication? {
     return nil
 }
 
-/// Sürecin bağlı olduğu terminal hattı, örneğin /dev/ttys002.
+/// The terminal line a process is attached to, such as /dev/ttys002.
 func ttyPath(_ pid: Int32) -> String? {
     var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
@@ -1078,35 +1078,35 @@ func ttyPath(_ pid: Int32) -> String? {
 
 let terminalScript = """
 on run argv
-  set hat to item 1 of argv
+  set wanted to item 1 of argv
   tell application "Terminal"
     repeat with w in windows
       try
         repeat with t in tabs of w
-          if tty of t is hat then
+          if tty of t is wanted then
             if miniaturized of w then set miniaturized of w to false
             set selected of t to true
             set index of w to 1
-            return "bulundu"
+            return "found"
           end if
         end repeat
       end try
     end repeat
   end tell
-  return "yok"
+  return "missing"
 end run
 """
 
-/// Uygulamanın yalnızca en üstteki penceresini öne getirir; diğer pencereleri oldukları yerde kalır.
+/// Brings only the app's top window forward; its other windows stay where they are.
 func frontOnly(_ app: NSRunningApplication, fallback: @escaping () -> Void) {
     NSApp.activate()
     NSApp.yieldActivation(to: app)
     app.activate(from: .current, options: [])
-    // macOS isteği geri çevirirse hiç açılmamasındansa bütün pencereleriyle açılsın.
+    // If macOS declines, open with all windows rather than not at all.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !app.isActive { fallback() } }
 }
 
-/// Oturumu öne getirir: Terminal'de tam kendi penceresi ve sekmesi, diğerlerinde uygulamanın kendisi.
+/// Brings a session forward: its exact window and tab in Terminal, the app itself elsewhere.
 func reveal(_ pid: Int32?, denied: @escaping () -> Void = {}, done: @escaping (Bool) -> Void = { _ in }) {
     guard let app = owner(pid) else { return done(false) }
     func openApp() {
@@ -1123,24 +1123,24 @@ func reveal(_ pid: Int32?, denied: @escaping () -> Void = {}, done: @escaping (B
         let error = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         p.waitUntilExit()
         DispatchQueue.main.async {
-            let found = text.contains("bulundu")
+            let found = text.contains("found")
             if found { frontOnly(app, fallback: openApp) } else { openApp() }
-            if error.contains("-1743") { denied() }     // Otomasyon izni verilmemiş
+            if error.contains("-1743") { denied() }     // Automation permission not granted
             done(found)
         }
     }
 }
 
-// MARK: - Pencere
+// MARK: - Window
 
 final class ClickThroughHost<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Her yerinden (tuşların üstü dahil) sürüklenebilen panel. 4 noktadan kısa hareket tıklama sayılır.
+/// A panel you can drag from anywhere, tiles included. A move under 4 points counts as a click.
 final class DragPanel: NSPanel {
     var mouse: () -> NSPoint = { NSEvent.mouseLocation }
-    /// Bu noktadan başlayan sürüklemeyi pencere değil içerik kullanır (kutu sıralama).
+    /// A drag starting here belongs to the content (tile sorting), not the window.
     var moved: () -> Void = {}
     var contentDrag: (NSPoint) -> Bool = { _ in false }
     private var grab: (mouse: NSPoint, origin: NSPoint)?
@@ -1156,7 +1156,7 @@ final class DragPanel: NSPanel {
             let m = mouse(), dx = m.x - g.mouse.x, dy = m.y - g.mouse.y
             if !dragging && hypot(dx, dy) > 4 {
                 dragging = true
-                // Basılı tuşu, dışarıda bırakılmış gibi iptal et ki sürükleme tıklama sayılmasın.
+                // Cancel the pressed button as if released outside, so a drag never counts as a click.
                 for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
                     if let c = NSEvent.mouseEvent(with: type, location: .init(x: -9999, y: -9999),
                                                   modifierFlags: [], timestamp: e.timestamp,
@@ -1184,27 +1184,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     var socket: EventSocket?
     var poller: Poller?
-    var userHid = false          // sen gizledin: kendiliğinden açılmaz
+    var userHid = false          // you hid it: does not reopen by itself
     var testDefaults = ""
-    var askedWhileEmpty = false  // oturum yokken menüden açtın
+    var askedWhileEmpty = false  // opened from the menu while there were no sessions
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let args = CommandLine.arguments
-        // --reveal <pid>: karaktere tıklamanın yaptığını tek başına dener.
+        // --reveal <pid>: tries on its own what clicking a character does.
         if let i = args.firstIndex(of: "--reveal"), args.count > i + 1 {
-            reveal(Int32(args[i + 1]), done: { print($0 ? "tam pencere açıldı" : "yalnızca uygulama açıldı")
+            reveal(Int32(args[i + 1]), done: { print($0 ? "opened the exact window" : "opened the app only")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) } })
             return
         }
+        if args.contains("--login-off") {
+            try? SMAppService.mainApp.unregister()
+            print("start at login:", SMAppService.mainApp.status == .enabled)
+            exit(0)
+        }
         if args.contains("--login-on") {
-            do { try SMAppService.mainApp.register() } catch { print("hata:", error.localizedDescription) }
-            print("açılışta başlat:", SMAppService.mainApp.status == .enabled)
+            do { try SMAppService.mainApp.register() } catch { print("error:", error.localizedDescription) }
+            print("start at login:", SMAppService.mainApp.status == .enabled)
             exit(0)
         }
         let testing = args.contains("--selftest") || args.contains("--snapshot") || args.contains("--film") || args.contains("--eventtest")
             || args.contains("--stresstest") || args.contains("--resizetest") || args.contains("--loadtest")
-        // Testler senin seçimlerini bozmasın diye ayrı ayar alanı kullanır.
-        let testDomain = "local.ajanpaneli.test\(getpid())"
+        // Tests use separate settings so they never touch yours.
+        let testDomain = "local.agentpanel.test\(getpid())"
         Critter.plain = args.contains("--snapshot") || args.contains("--film")
         store = Store(testing ? UserDefaults(suiteName: testDomain)! : .standard)
         if testing && !args.contains("--eventtest") { store.compact = false; store.loadDemo() }
@@ -1212,9 +1217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = ClickThroughHost(rootView: PanelView(
             store: store, hide: { [weak self] in self?.hide() },
-            // Düzen geçişinin içinde pencereye dokunma, bir sonraki turda boyutlandır.
+            // Never touch the window during a layout pass; resize on the next turn.
             measured: { [weak self] s in DispatchQueue.main.async { self?.fit(s) } }))
-        // NSHostingView'ın pencereye boyut kısıtı koyması AppKit'te sonsuz döngüye ve çökmeye yol açıyordu.
+        // Letting NSHostingView constrain the window size sent AppKit into an endless loop and a crash.
         host.sizingOptions = []
         self.host = host
         panel = DragPanel(contentRect: .init(x: 0, y: 0, width: 200, height: 80),
@@ -1236,8 +1241,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let v = NSScreen.main?.visibleFrame {
             var corner = NSPoint(x: v.maxX - 20, y: v.maxY - 20)
-            // Son bıraktığın yer, hâlâ bir ekranın içindeyse
-            if !testing, let s = store.defaults.string(forKey: "yer") {
+            // Where you last left it, if that is still on a screen
+            if !testing, let s = store.defaults.string(forKey: "position") {
                 let p = NSPointFromString(s)
                 if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(.init(x: p.x - 40, y: p.y - 20)) }) { corner = p }
             }
@@ -1247,17 +1252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hasShadow = !store.compact
         panel.moved = { [weak self] in
             guard let self, !testing else { return }
-            self.store.defaults.set(NSStringFromPoint(.init(x: self.panel.frame.maxX, y: self.panel.frame.maxY)), forKey: "yer")
+            self.store.defaults.set(NSStringFromPoint(.init(x: self.panel.frame.maxX, y: self.panel.frame.maxY)), forKey: "position")
         }
 
         if args.contains("--selftest") {
             Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in self.panel.orderFrontRegardless(); self.selfTest() }
         } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
-            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in self.snapshots(args[i + 1]) }
+            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in MainActor.assumeIsolated { self.snapshots(args[i + 1]) } }
         } else if args.contains("--stresstest") {
             stressTest()
         } else if let i = args.firstIndex(of: "--film"), args.count > i + 1 {
-            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in self.film(args[i + 1]) }
+            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in MainActor.assumeIsolated { self.film(args[i + 1]) } }
         } else if args.contains("--resizetest") {
             Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in self.resizeTest() }
         } else if args.contains("--loadtest") {
@@ -1273,9 +1278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func connect() {
         let dir = EventSocket.folder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        socket = EventSocket(path: dir.appendingPathComponent("olay.sock").path) { [weak self] e in
+        socket = EventSocket(path: dir.appendingPathComponent("events.sock").path) { [weak self] e in
             self?.store.apply(e)
-            self?.trace("olay \(e["hook_event_name"] ?? "?") \(e["tool_name"] ?? "") \((e["session_id"] as? String ?? "").prefix(8))")
+            self?.trace("event \(e["hook_event_name"] ?? "?") \(e["tool_name"] ?? "") \((e["session_id"] as? String ?? "").prefix(8))")
         }
         store.open = { [weak self] a in reveal(a.pid, denied: { self?.explainPermission() }) }
         store.alert = { [weak self] a in self?.sound(a) }
@@ -1284,23 +1289,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var explained = false
-    /// Terminal izni reddedildiyse nedenini bir kez anlat.
+    /// If Terminal access was denied, explain why once.
     func explainPermission() {
         guard !explained else { return }
         explained = true
         let a = NSAlert()
-        a.messageText = "Doğru terminal penceresini açamıyorum"
-        a.informativeText = "Sistem Ayarları > Gizlilik ve Güvenlik > Otomasyon bölümünde Ajan Paneli için Terminal'i aç."
-        a.addButton(withTitle: "Ayarları Aç"); a.addButton(withTitle: "Şimdi Değil")
+        a.messageText = "Can't open the right Terminal window"
+        a.informativeText = "In System Settings > Privacy & Security > Automation, turn on Terminal for Agent Panel."
+        a.addButton(withTitle: "Open Settings"); a.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
         }
     }
 
-    /// Kısa süren (kendiliğinden kapanan) beklemelerde ses çıkarma; baktığın uygulamadaki bitişi de duyurma.
+    /// Stay silent for waits that clear by themselves, and for finishes in the app you are looking at.
     func sound(_ a: Agent) {
-        guard !store.defaults.bool(forKey: "sessiz") else { return }
+        guard !store.defaults.bool(forKey: "muted") else { return }
         switch a.status {
         case .waiting:
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
@@ -1313,23 +1318,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// --trace: olay adlarını ve durumları (içerik olmadan) standart çıktıya yazar; sorun ararken kullanılır.
+    /// --trace: prints event names and states (never contents) for debugging.
     func trace(_ what: String) {
         guard CommandLine.arguments.contains("--trace") else { return }
-        let states = store.agents.map { "\($0.id.prefix(8))=\($0.status.label) sahibi=\(owner($0.pid)?.localizedName ?? "?")" }
-        print(what, "->", states.joined(separator: ", "), "| panel görünür:", panel.isVisible)
+        let states = store.agents.map { "\($0.id.prefix(8))=\($0.status.label) owner=\(owner($0.pid)?.localizedName ?? "?")" }
+        print(what, "->", states.joined(separator: ", "), "| panel visible:", panel.isVisible)
         fflush(stdout)
     }
 
     private var fadeToken = 0
-    /// Eski görünüm söner, pencere görünmezken tek adımda boyutlanır, yenisi belirir.
+    /// The old view fades out, the window resizes once while invisible, the new view fades in.
     func changeView(_ change: @escaping () -> Void) {
         guard panel.isVisible else { return change() }
         fadeToken += 1
         let token = fadeToken
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.08; panel.animator().alphaValue = 0 }) { [self] in
             change()
-            // İçerik yeni boyutunu bir sonraki düzen turunda bildirir; onu bekle.
+            // The content reports its new size on the next layout turn; wait for it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
                 guard token == fadeToken else { return }
                 NSAnimationContext.runAnimationGroup { $0.duration = 0.14; panel.animator().alphaValue = 1 }
@@ -1337,7 +1342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Boyut değişince sağ üst köşe yerinde kalır.
+    /// The top right corner stays put when the size changes.
     func fit(_ size: CGSize) {
         guard size.width > 1, size.height > 1 else { return }
         let s = CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
@@ -1351,7 +1356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func show() { userHid = false; askedWhileEmpty = store.agents.isEmpty; panel.orderFrontRegardless() }
     func hide() { userHid = true; askedWhileEmpty = false; panel.orderOut(nil) }
-    /// Oturum varsa görünür, yoksa gizlenir.
+    /// Visible while there are sessions, hidden otherwise.
     func updateVisibility() {
         if store.agents.isEmpty {
             if !askedWhileEmpty { panel.orderOut(nil) }
@@ -1366,13 +1371,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    // MARK: Menü çubuğu
+    // MARK: Menu bar
 
     func addStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let image = NSImage(size: .init(width: 20, height: 18), flipped: true) { _ in
             let c = 20.0 / 13
-            for (r, color) in critterPixels(.klasik, .working, skin: Tint.turuncu.skin, t: 1, extras: false) {
+            for (r, color) in critterPixels(.classic, .working, skin: Tint.orange.skin, t: 1, extras: false) {
                 NSColor(color).setFill()
                 NSRect(x: (r.minX - 1.5) * c, y: (r.minY - 3.8) * c, width: r.width * c, height: r.height * c).fill()
             }
@@ -1380,7 +1385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         item.button?.image = image
         item.button?.imagePosition = .imageLeft
-        item.button?.toolTip = "Ajan Paneli"
+        item.button?.toolTip = "Agent Panel"
         item.button?.target = self
         item.button?.action = #selector(statusClick)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -1391,25 +1396,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func refreshStatus() {
         updateVisibility()
-        trace("durum")
+        trace("state")
         statusItem?.button?.title = store.agents.contains { $0.status.needsYou } ? " !" : ""
     }
 
     @objc func statusClick() {
         guard NSApp.currentEvent?.type == .rightMouseUp else { return toggle() }
         let menu = NSMenu()
-        for (title, action) in [(panel.isVisible ? "Paneli gizle" : "Paneli göster", #selector(toggle)),
-                                ("Özelleştir", #selector(openCustomize)), ("Sesler", #selector(toggleSound)),
-                                ("Mac'le birlikte başlat", #selector(toggleLogin)), ("Çık", #selector(quit))] {
+        for (title, action) in [(panel.isVisible ? "Hide panel" : "Show panel", #selector(toggle)),
+                                ("Customize", #selector(openCustomize)), ("Sounds", #selector(toggleSound)),
+                                ("Start with Mac", #selector(toggleLogin)), ("Quit", #selector(quit))] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
-            if action == #selector(toggleSound) { item.state = store.defaults.bool(forKey: "sessiz") ? .off : .on }
+            if action == #selector(toggleSound) { item.state = store.defaults.bool(forKey: "muted") ? .off : .on }
             if action == #selector(toggleLogin) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         }
         if let b = statusItem?.button { menu.popUp(positioning: nil, at: .init(x: 0, y: b.bounds.maxY + 4), in: b) }
     }
     @objc func toggle() { panel.isVisible ? hide() : show() }
-    @objc func toggleSound() { store.defaults.set(!store.defaults.bool(forKey: "sessiz"), forKey: "sessiz") }
+    @objc func toggleSound() { store.defaults.set(!store.defaults.bool(forKey: "muted"), forKey: "muted") }
     @objc func toggleLogin() {
         let s = SMAppService.mainApp
         do { if s.status == .enabled { try s.unregister() } else { try s.register() } } catch { NSSound.beep() }
@@ -1417,11 +1422,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openCustomize() { store.customize(nil); show() }
     @objc func quit() { NSApp.terminate(nil) }
 
-    // MARK: Test ve önizleme
+    // MARK: Tests and previews
 
     func wait(_ s: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: s)) }
 
-    /// --selftest: tıklama, pencere taşıma, kutu sıralama ve özelleştirmeyi yapay fare olaylarıyla dener.
+    /// --selftest: tries clicking, window dragging, tile sorting and customizing with synthetic mouse events.
     func selfTest() {
         var pos = NSPoint.zero
         panel.mouse = { pos }
@@ -1449,38 +1454,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for compact in [false, true] {
             store.compact = compact; wait(0.6)
             let p = compact ? NSPoint(x: 30, y: panel.frame.height - 32) : NSPoint(x: 70, y: panel.frame.height - 130)
-            let label = compact ? "küçük" : "büyük", before = opened
+            let label = compact ? "compact" : "full", before = opened
             click(p)
             let after = opened
-            check("\(label): tıklama", after == before + 1)
-            check("\(label): pencere taşıma", drag(p, -100, -60) == .init(x: -100, y: -60))
-            check("\(label): taşıma tıklama sayılmadı", opened == after)
+            check("\(label): click", after == before + 1)
+            check("\(label): window drag", drag(p, -100, -60) == .init(x: -100, y: -60))
+            check("\(label): drag did not count as a click", opened == after)
         }
         store.compact = false; store.editing = true; wait(0.6)
         let h = panel.frame.height, first = NSPoint(x: 70, y: h - 130), ids = store.agents.map(\.id)
         let moved = drag(first, 248, 0)
-        check("düzenleme: kutu 1. sıradan 3. sıraya geçti", store.agents.map(\.id) == [ids[1], ids[2], ids[0]] + ids[3...])
-        check("düzenleme: pencere yerinde kaldı", moved == .zero)
-        check("düzenleme: başlıktan pencere taşıma", drag(.init(x: 150, y: h - 24), -40, -20) == .init(x: -40, y: -20))
+        check("editing: tile moved from 1st to 3rd", store.agents.map(\.id) == [ids[1], ids[2], ids[0]] + ids[3...])
+        check("editing: window stayed put", moved == .zero)
+        check("editing: window drag from the header", drag(.init(x: 150, y: h - 24), -40, -20) == .init(x: -40, y: -20))
         click(first)
-        check("düzenleme: tıklayınca özelleştirme açıldı", store.selected == store.agents[0].id)
+        check("editing: click opened customization", store.selected == store.agents[0].id)
         store.selected = nil
-        let a = store.agents.first { $0.project == "api-sunucu" }!
-        store.setTint(.mor, a); store.setKind(.robot, a)
+        let a = store.agents.first { $0.project == "api-server" }!
+        store.setTint(.purple, a); store.setKind(.robot, a)
         let same = store.agents.filter { $0.project == a.project }
-        check("renk projedeki tüm ajanlara geçti", same.count == 2 && same.allSatisfy { store.tint($0) == .mor })
-        check("karakter yalnızca o ajanda değişti", same.filter { store.kind($0) == .robot }.count == 1)
+        check("color applied to every agent in the project", same.count == 2 && same.allSatisfy { store.tint($0) == .purple })
+        check("character changed only for that agent", same.filter { store.kind($0) == .robot }.count == 1)
         let again = Store(UserDefaults(suiteName: testDefaults)!)
         again.merge(ids.map { ["sessionId": $0, "cwd": "/x/" + $0.split(separator: "/")[0], "status": "idle"] }, polledAt: Date())
-        check("seçimler ve sıra yeniden açılınca hatırlandı", again.agents.map(\.id) == store.agents.map(\.id)
-              && again.tint(a) == .mor && again.kind(a) == .robot)
+        check("choices and order remembered after reopening", again.agents.map(\.id) == store.agents.map(\.id)
+              && again.tint(a) == .purple && again.kind(a) == .robot)
         finish()
     }
 
-    func check(_ name: String, _ ok: Bool) { print(ok ? "GEÇTİ " : "KALDI ", name) }
+    func check(_ name: String, _ ok: Bool) { print(ok ? "PASS" : "FAIL", name) }
     func finish() -> Never { UserDefaults.standard.removePersistentDomain(forName: testDefaults); exit(0) }
 
-    /// --stresstest: oturum sayısını, görünümü ve görünürlüğü 12 sn boyunca hızla değiştirir (çökme arar).
+    /// --stresstest: rapidly changes sessions, view and visibility for 12 s, looking for crashes.
     func stressTest() {
         store.changed = { [weak self] in self?.updateVisibility() }
         let all = store.agents
@@ -1492,18 +1497,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if n % 11 == 0 { store.editing.toggle() }
             if n % 13 == 0 { store.selected = store.agents.first?.id }
             if n % 5 == 0 { store.hovered = store.agents.last?.id }
-            if n >= 400 { check("400 hızlı değişiklik çökmeden geçti", true); finish() }
+            if n >= 400 { check("400 rapid changes without a crash", true); finish() }
         }
     }
 
-    /// --resizetest: fareyle üzerine gelmek ve büyütüp küçültmek pencereyi oynatmamalı.
+    /// --resizetest: hovering, expanding and shrinking must not make the window jump.
     func resizeTest() {
         panel.orderFrontRegardless()
         var frames: [NSRect] = []
-        // Hızlı art arda basış da takılı kalmamalı
+        // Rapid repeated presses must not leave it stuck
         for _ in 0..<5 { store.setCompact(!store.compact); wait(0.03) }
         wait(0.6)
-        check("hızlı art arda basışta panel görünür kaldı", panel.alphaValue == 1)
+        check("panel stayed visible after rapid presses", panel.alphaValue == 1)
         let watch = [NSWindow.didResizeNotification, NSWindow.didMoveNotification].map {
             NotificationCenter.default.addObserver(forName: $0, object: panel, queue: nil) { [self] _ in frames.append(panel.frame) }
         }
@@ -1513,14 +1518,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.agents = Array(all.prefix(n)); wait(0.4)
             frames = []
             for a in store.agents + store.agents { store.hovered = a.id; wait(0.08); store.hovered = nil; wait(0.08) }
-            check("\(n) ajan: üzerine gelince pencere oynamadı (\(frames.count) değişim)", frames.isEmpty)
+            check("\(n) agents: hovering did not move the window (\(frames.count) changes)", frames.isEmpty)
         }
         let corner = NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
         for i in 1...6 {
             frames = []
             switchView(!store.compact); wait(0.5)
             let sizes = Set(frames.map { NSStringFromSize($0.size) })
-            check("geçiş \(i): tek adımda boyutlandı (\(sizes.count)), köşe sabit",
+            check("transition \(i): resized once (\(sizes.count)), corner fixed",
                   sizes.count == 1 && panel.frame.maxX == corner.x && panel.frame.maxY == corner.y && panel.alphaValue == 1)
         }
         watch.forEach(NotificationCenter.default.removeObserver)
@@ -1528,7 +1533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func switchView(_ compact: Bool) { store.setCompact(compact) }
 
-    /// --loadtest: 6 ajanla iki görünümün işlemci kullanımını ölçer.
+    /// --loadtest: measures CPU use of both views with 6 agents.
     func loadTest() {
         func cpu() -> Double {
             var u = rusage(); getrusage(RUSAGE_SELF, &u)
@@ -1540,7 +1545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { _ in
                 let a = cpu()
                 Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { _ in
-                    print(compact ? "küçük" : "büyük", "işlemci: %", (cpu() - a) / 5 * 100)
+                    print(compact ? "compact" : "full", "cpu %:", (cpu() - a) / 5 * 100)
                     then()
                 }
             }
@@ -1548,16 +1553,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         measure(true) { measure(false) { self.finish() } }
     }
 
-    /// --eventtest: hook olaylarını gerçek soketten, liste çıktısını örnek veriyle geçirir.
+    /// --eventtest: sends hook events through a real socket and session lists as sample data.
     func eventTest() {
-        let path = NSTemporaryDirectory() + "ajan\(getpid()).sock"
+        let path = NSTemporaryDirectory() + "agent\(getpid()).sock"
         var received = 0
         socket = EventSocket(path: path) { [weak self] e in self?.store.apply(e); received += 1 }
-        check("soket açıldı", socket != nil)
+        check("socket opened", socket != nil)
         var alerts: [Status] = []
         store.alert = { alerts.append($0.status) }
         func hook(_ event: String, _ id: String = "s1", _ more: [String: Any] = [:]) {
-            var e: [String: Any] = ["session_id": id, "hook_event_name": event, "cwd": "/x/proje"]
+            var e: [String: Any] = ["session_id": id, "hook_event_name": event, "cwd": "/x/project"]
             e.merge(more) { $1 }
             let p = Process(), input = Pipe(), target = received + 1
             p.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
@@ -1569,91 +1574,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             p.waitUntilExit()
             let limit = Date().addingTimeInterval(1)
             while received < target && Date() < limit { wait(0.005) }
-            if received < target { check("olay ulaştı: \(event)", false) }
+            if received < target { check("event delivered: \(event)", false) }
         }
         func list(_ items: [(String, String)], late: Double = 5) {
-            store.merge(items.map { ["sessionId": $0.0, "cwd": "/x/proje", "name": "ad-" + $0.0, "status": $0.1] },
+            store.merge(items.map { ["sessionId": $0.0, "cwd": "/x/project", "name": "name-" + $0.0, "status": $0.1] },
                         polledAt: Date().addingTimeInterval(late))
         }
         func s(_ id: String = "s1") -> Status? { store.agents.first { $0.id == id }?.status }
         let bash: [String: Any] = ["tool_name": "Bash", "tool_input": ["command": "npm test"]]
 
         hook("SessionStart")
-        check("listede olmayan oturum gösterilmez", store.agents.isEmpty)
+        check("unlisted session is not shown", store.agents.isEmpty)
         list([("s1", "idle"), ("s2", "busy")])
-        check("liste: açık oturumlar geldi", s() == .idle && s("s2") == .working && store.agents[0].name == "ad-s1")
-        check("aynı projede farklı karakter, aynı renk", store.kind(store.agents[0]) != store.kind(store.agents[1])
+        check("list: open sessions arrived", s() == .idle && s("s2") == .working && store.agents[0].name == "name-s1")
+        check("same project: different characters, same color", store.kind(store.agents[0]) != store.kind(store.agents[1])
               && store.tint(store.agents[0]) == store.tint(store.agents[1]))
-        hook("UserPromptSubmit"); check("istek -> çalışıyor", s() == .working)
+        hook("UserPromptSubmit"); check("prompt -> working", s() == .working)
         list([("s1", "idle"), ("s2", "busy")], late: 0)
-        check("bayat liste yeni olayı ezmez", s() == .working)
+        check("stale list does not override a newer event", s() == .working)
         hook("PreToolUse", "s1", bash); hook("PermissionRequest", "s1", bash)
-        check("izin -> bekliyor", s() == .waiting && store.agents[0].detail == "İzin istiyor: npm test")
-        hook("PostToolUse", "s1", ["agent_id": "alt", "tool_name": "Read"])
-        check("başka alt ajan beklemeyi kapatmaz", s() == .waiting)
+        check("permission -> waiting", s() == .waiting && store.agents[0].detail == "Asks to run: npm test")
+        hook("PostToolUse", "s1", ["agent_id": "sub", "tool_name": "Read"])
+        check("another subagent does not clear the wait", s() == .waiting)
         list([("s1", "busy"), ("s2", "busy")])
-        check("masaüstü: 'busy' beklemeyi kapatmaz", s() == .waiting)
+        check("desktop: 'busy' does not clear the wait", s() == .waiting)
         list([("s1", "waiting"), ("s2", "busy")]); list([("s1", "busy"), ("s2", "busy")])
-        check("terminal: izin verilince çalışıyor", s() == .working)
+        check("terminal: working once allowed", s() == .working)
         hook("PermissionRequest", "s1", bash); hook("PostToolUse", "s1", bash)
-        check("izinli iş bitince çalışıyor", s() == .working)
-        hook("SubagentStart", "s1", ["agent_id": "alt"]); check("alt ajan sayıldı", store.agents[0].subagents.count == 1)
-        hook("Stop"); check("bitti", s() == .done)
-        hook("PreToolUse", "s1", ["agent_id": "alt", "tool_name": "Read"]); check("arkadaki alt ajan bitişi bozmaz", s() == .done)
-        hook("SubagentStop", "s1", ["agent_id": "alt"]); check("alt ajan düştü", store.agents[0].subagents.isEmpty)
-        store.activate("s1"); check("tıklayınca görüldü", s() == .idle)
-        hook("PreToolUse", "s1", ["tool_name": "AskUserQuestion"]); check("soru -> bekliyor", s() == .waiting)
-        hook("StopFailure"); check("API hatası", s() == .failed)
-        hook("UserPromptSubmit"); hook("Interrupt"); check("durdurma -> boşta", s() == .idle)
-        list([("s1", "idle"), ("s2", "idle")]); check("kaçan bitiş listeden düzeldi", s("s2") == .done)
-        hook("SessionEnd"); check("kapanan oturum gitti", s() == nil)
-        list([("s1", "idle"), ("s2", "idle")]); check("kapanan oturum geri belirmedi", s() == nil && s("s2") != nil)
-        list([]); check("hepsi kapandı", store.agents.isEmpty)
+        check("working after the allowed tool ran", s() == .working)
+        hook("SubagentStart", "s1", ["agent_id": "sub"]); check("subagent counted", store.agents[0].subagents.count == 1)
+        hook("Stop"); check("done", s() == .done)
+        hook("PreToolUse", "s1", ["agent_id": "sub", "tool_name": "Read"]); check("background subagent does not undo done", s() == .done)
+        hook("SubagentStop", "s1", ["agent_id": "sub"]); check("subagent removed", store.agents[0].subagents.isEmpty)
+        store.activate("s1"); check("click marks it seen", s() == .idle)
+        hook("PreToolUse", "s1", ["tool_name": "AskUserQuestion"]); check("question -> waiting", s() == .waiting)
+        hook("StopFailure"); check("API error", s() == .failed)
+        hook("UserPromptSubmit"); hook("Interrupt"); check("interrupt -> idle", s() == .idle)
+        list([("s1", "idle"), ("s2", "idle")]); check("missed finish repaired from the list", s("s2") == .done)
+        hook("SessionEnd"); check("closed session is gone", s() == nil)
+        list([("s1", "idle"), ("s2", "idle")]); check("closed session did not come back", s() == nil && s("s2") != nil)
+        list([]); check("all closed", store.agents.isEmpty)
         hook("Stop", "s3", ["last_assistant_message": String(repeating: "x", count: 1_000_000)])
-        list([("s3", "idle")]); check("1 MB'lık olay geçti", s("s3") == .done)
-        print("uyarılar:", alerts.map(\.label))
+        list([("s3", "idle")]); check("1 MB event went through", s("s3") == .done)
+        print("alerts:", alerts.map(\.label))
         unlink(path)
         finish()
     }
 
-    /// Görünümün 2x çözünürlükte görüntüsü.
-    func capture() -> NSBitmapImageRep? {
-        let b = host.bounds
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(b.width * 2), pixelsHigh: Int(b.height * 2),
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        rep.size = b.size
-        host.cacheDisplay(in: b, to: rep)
-        return rep
+    /// The view at 3x resolution.
+    @MainActor func capture() -> NSBitmapImageRep? {
+        let r = ImageRenderer(content: PanelView(store: store, hide: {}))
+        r.scale = 3
+        return r.cgImage.map(NSBitmapImageRep.init(cgImage:))
     }
 
-    /// --film <klasör>: tanıtım animasyonunun kareleri (12 kare/sn).
-    func film(_ dir: String) {
+    /// --film <folder>: frames of the demo animation (12 fps).
+    @MainActor func film(_ dir: String) {
         wait(0.6)
         for i in 0..<86 {
             Critter.plainTime = Double(i) / 12
-            if i == 30 { store.agents[2].status = .waiting; store.agents[2].since = Date(); store.agents[2].activity = "İzin istiyor: git push" }
+            if i == 30 { store.agents[2].status = .waiting; store.agents[2].since = Date(); store.agents[2].activity = "Asks to run: git push" }
             if i == 58 { store.agents[1].status = .done; store.agents[1].since = Date() }
             store.objectWillChange.send()
             wait(0.03)
             try? capture()?.representation(using: .png, properties: [:])?
-                .write(to: URL(fileURLWithPath: dir + String(format: "/kare-%03d.png", i)))
+                .write(to: URL(fileURLWithPath: dir + String(format: "/frame-%03d.png", i)))
         }
         finish()
     }
 
-    func snapshots(_ dir: String) {
-        func save(_ name: String) {
+    @MainActor func snapshots(_ dir: String) {
+        // Single characters, one per state
+        for (st, k, t) in [(Status.working, Kind.cat, Tint.blue), (.waiting, .classic, .orange), (.done, .bunny, .green), (.failed, .robot, .purple), (.idle, .bear, .pink)] {
+            let look = CritterLook(kind: k, status: st, skin: t.skin, width: 200, sticker: false, extras: true)
+            if let img = look.frames.first { try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/character-\(st).png")) }
+        }
+        @MainActor func save(_ name: String) {
             wait(0.7)
             try? capture()?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name))
         }
-        for (i, k) in [Kind.klasik, .kedi, .tavsan, .ayi, .robot, .hayalet].enumerated() { store.setKind(k, store.agents[i]) }
+        for (i, k) in [Kind.classic, .cat, .bunny, .bear, .robot, .ghost].enumerated() { store.setKind(k, store.agents[i]) }
         save("panel.png")
-        store.editing = true; save("duzenle.png")
-        store.selected = store.agents[1].id; save("ozellestir.png")
+        store.editing = true; save("edit.png")
+        store.selected = store.agents[1].id; save("customize.png")
         store.editing = false; store.selected = nil; store.compact = true
-        store.hovered = store.agents[1].id; save("mini.png")
-        store.compact = false; store.agents = []; save("bos.png")
+        store.hovered = store.agents[1].id; save("compact.png")
+        store.compact = false; store.agents = []; save("empty.png")
         finish()
     }
 }
