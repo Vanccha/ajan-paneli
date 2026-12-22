@@ -12,7 +12,7 @@ Some people buy a Stream Deck for this. Deckless does the job in the corner of y
 ## Features
 
 - **Live status:** a working agent types on its laptop, one that needs you jumps and waves, a finished one smiles, a failed one lies on its back and an idle one sleeps.
-- **Subagents on strings:** when an agent starts subagents, they hang under it as smaller cards. Click one to see its task, what it is doing, its latest steps and, when it is done, its result.
+- **Subagents on strings:** an agent that manages others shows how many. Click the number and they unfold as smaller cards hanging under it. Click a card to see its task, what it is doing, its latest steps and, when it is done, its result.
 - **Compact view:** shrink the panel and only the characters stay on your desktop.
 - **Color is the project, character is the agent:** pick from 8 colors and 6 characters, and drag the tiles into any order.
 - **Click to jump:** in Terminal, only that agent's window and tab come to the front.
@@ -70,7 +70,7 @@ When the panel is closed, the hooks exit without doing anything.
 
 ## Development
 
-`./build.sh` builds it and `./test.sh` runs every test. The whole app lives in [main.swift](main.swift) and has no dependencies.
+`./Deckless.app/Contents/MacOS/Deckless --demo` opens a panel with sample teams, handy for trying the interface. `./build.sh` builds it and `./test.sh` runs every test. The whole app lives in [main.swift](main.swift) and has no dependencies.
 
 It is an early version. Ideas and bug reports are welcome in [Issues](https://github.com/Vanccha/deckless/issues).
 

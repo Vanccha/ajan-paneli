@@ -169,6 +169,8 @@ final class Store: ObservableObject {
     @Published var selected: String?
     @Published var hovered: String?
     @Published var hoveredSub: String?
+    /// Managers whose team is unfolded in the full panel. Teams start folded.
+    @Published var unfolded: Set<String> = []
     /// The subagent whose details are open; it stays until you close them.
     @Published var openSub: String? {
         didSet {
@@ -444,6 +446,30 @@ final class Store: ObservableObject {
         guard let i = agents.firstIndex(where: { $0.id == id }) else { return }
         open(agents[i])
         if agents[i].status == .done || agents[i].status == .failed { set(&agents[i], .idle) }
+    }
+
+    /// --demo: four managers, each with a team.
+    func loadTeams() {
+        func sub(_ id: String, _ title: String, _ s: Status, _ act: String, _ ago: Double, _ type: String = "general-purpose") -> Subagent {
+            let start = Date(timeIntervalSinceNow: -ago)
+            return Subagent(id: id, type: type, title: title, status: s, activity: act, prompt: "\(title). Keep the change small, and report what you did and which files you touched.",
+                            result: s == .done ? "Done. Everything passes, and nothing outside this task was changed." : "",
+                            steps: [.init(at: start.addingTimeInterval(ago * 0.1), text: "Searching the code"), .init(at: start.addingTimeInterval(ago * 0.4), text: "Reading index.ts"),
+                                    .init(at: start.addingTimeInterval(ago * 0.8), text: act)], since: start, finished: s == .done ? Date() : nil)
+        }
+        func agent(_ n: String, _ p: String, _ s: Status, _ ago: Double, _ act: String, _ subs: [Subagent]) -> Agent {
+            Agent(id: "demo/" + n, name: n, project: p, status: s, since: .init(timeIntervalSinceNow: -ago), activity: act, subagents: subs)
+        }
+        agents = [
+            agent("Checkout flow", "shop-web", .working, 312, "Running 2 subagents", [
+                sub("a1", "Build the form", .working, "Writing Checkout.tsx", 120), sub("a2", "Add Stripe", .working, "Running a command", 95)]),
+            agent("Fix the tests", "api-server", .waiting, 41, "Asks to run: npm install", [
+                sub("b1", "Find flaky tests", .done, "Finished", 210, "Explore"), sub("b2", "Update packages", .waiting, "Asks to run: npm install", 41), sub("b3", "Review the fix", .working, "Reading session.ts", 33)]),
+            agent("Login screen", "mobile-app", .working, 186, "Running a subagent", [
+                sub("c1", "Check the design", .working, "Reading Login.swift", 74, "Explore")]),
+            agent("Update the docs", "handbook", .working, 260, "Running 4 subagents", [
+                sub("d1", "Write the intro", .done, "Finished", 200), sub("d2", "Check the links", .working, "Searching the web", 150), sub("d3", "Translate it", .working, "Writing README.tr.md", 90), sub("d4", "Take screenshots", .working, "Running a command", 45)])]
+        for (x, k) in zip(agents, [Kind.classic, .cat, .bunny, .ghost]) { dress(x, among: agents); setKind(k, x) }
     }
 
     func loadDemo() {
@@ -845,6 +871,37 @@ struct TileFace: View {
     }
 }
 
+/// Shows how many subagents an agent has; unfolds and folds their cards.
+struct TeamButton: View {
+    let agent: Agent
+    @ObservedObject var store: Store
+    @State private var over = false
+    static let size = CGSize(width: 54, height: 24)
+    /// From the middle of the tile: right below the time badge.
+    static let offset = CGSize(width: tile.width / 2 - 8 - size.width / 2, height: -tile.height / 2 + 34 + size.height / 2)
+
+    var body: some View {
+        let open = store.unfolded.contains(agent.id), n = agent.subagents.count
+        let asks = agent.subagents.contains { $0.status == .waiting }
+        Button { if open { store.unfolded.remove(agent.id) } else { store.unfolded.insert(agent.id) } } label: {
+            HStack(spacing: 3) {
+                Critter(kind: store.kind(agent), status: asks ? .waiting : agent.subagents.contains { $0.status == .working } ? .working : .done,
+                        skin: store.tint(agent).skin, width: 18, extras: false)
+                Text("\(n)").font(rounded(12, .bold)).monospacedDigit()
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .black))
+            }
+            .foregroundStyle(Color.ink)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .background(Capsule().fill(asks ? Status.waiting.badge : .white.opacity(over ? 1 : 0.7)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(KeyPress())
+        .onHover { over = $0 }
+        .help(open ? "Hide subagents" : "Show \(n) \(n == 1 ? "subagent" : "subagents")")
+        .accessibilityLabel("\(n) \(n == 1 ? "subagent" : "subagents") of \(agent.name), \(open ? "shown" : "hidden")")
+    }
+}
+
 /// A subagent under its manager: smaller, same color and character.
 struct SubagentCard: View {
     let sub: Subagent, manager: Agent
@@ -949,7 +1006,7 @@ struct TileGrid: View {
     @State private var drag: (id: String, start: CGPoint, now: CGPoint)?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    struct Card: Identifiable { let id: String, sub: Subagent?, more: Int, center: CGPoint }
+    struct Card: Identifiable { let id: String, sub: Subagent?, more: Int, center: CGPoint, above: CGFloat }   // above: where its strings start
     struct Team: Identifiable { let id: String, manager: Agent, from: CGPoint, bar: CGFloat, cards: [Card] }
 
     static let card = CGSize(width: tile.width, height: 50)
@@ -963,18 +1020,23 @@ struct TileGrid: View {
             for c in row.indices { slots.append(.init(x: column(c), y: y + tile.height / 2)) }
             y = bottom
             // Sorting tiles stays simple: teams step aside while you edit.
-            for (c, a) in row.enumerated() where !store.editing && !a.subagents.isEmpty {
-                let all = a.subagents, shown = all.count > 6 ? Array(all.prefix(5)) : all
-                let count = min(all.count, 6), first = count >= 3 ? 0 : min(max(c - (count - 1) / 2, 0), 3 - count)
-                let bar = y + 13, top = bar + 12
-                let cards = (0..<count).map { i -> Card in
-                    let sub = shown.indices.contains(i) ? shown[i] : nil
-                    return Card(id: sub?.id ?? a.id + "+", sub: sub, more: all.count - shown.count,
-                                center: .init(x: column(i < 3 && count < 3 ? first + i : i % 3),
-                                              y: top + CGFloat(i / 3) * (Self.card.height + 10) + Self.card.height / 2 + (i % 2 == 0 ? 0 : 4)))
+            let managers = row.enumerated().filter { !store.editing && !$0.element.subagents.isEmpty && store.unfolded.contains($0.element.id) }
+            // One team in the row spreads out sideways. Several each hang in their manager's column, so strings never cross.
+            let wide = managers.count == 1, limit = wide ? 6 : 4, line = Self.card.height + 10
+            let bar = bottom + 13, top = bar + 12
+            for (c, a) in managers {
+                let all = a.subagents, count = min(all.count, limit), shown = all.count > limit ? Array(all.prefix(limit - 1)) : all
+                let first = count >= 3 ? 0 : min(max(c - (count - 1) / 2, 0), 3 - count)
+                var cards: [Card] = []
+                for i in 0..<count {
+                    let sub = shown.indices.contains(i) ? shown[i] : nil, level = wide ? i / 3 : i
+                    let center = CGPoint(x: column(wide ? (count < 3 ? first + i : i % 3) : c),
+                                         y: top + CGFloat(level) * line + Self.card.height / 2 + (wide && i % 2 == 1 ? 4 : 0))
+                    cards.append(Card(id: sub?.id ?? a.id + "+", sub: sub, more: all.count - shown.count, center: center,
+                                      above: level == 0 ? bar : cards[wide ? i - 3 : i - 1].center.y))
+                    y = max(y, center.y + Self.card.height / 2 + 4)
                 }
                 teams.append(Team(id: a.id, manager: a, from: .init(x: column(c), y: bottom - 6), bar: bar, cards: cards))
-                y = top + CGFloat((count + 2) / 3) * (Self.card.height + 10) - 10 + 4
             }
             y += gap
         }
@@ -986,13 +1048,15 @@ struct TileGrid: View {
     func strings(_ teams: [Team]) -> some View {
         Canvas { ctx, _ in
             for t in teams {
-                let color = store.tint(t.manager).skin, xs = t.cards.prefix(3).map(\.center.x)
+                let color = store.tint(t.manager).skin, xs = t.cards.filter { $0.above == t.bar }.map(\.center.x)
                 var bar = Path(), lines = Path()
                 bar.move(to: t.from); bar.addLine(to: .init(x: t.from.x, y: t.bar))
                 bar.move(to: .init(x: min(xs.min()!, t.from.x) - 18, y: t.bar)); bar.addLine(to: .init(x: max(xs.max()!, t.from.x) + 18, y: t.bar))
-                for (i, card) in t.cards.enumerated() {
-                    let start = i < 3 ? t.bar : t.cards[i - 3].center.y
-                    for d in [-14.0, 14] { lines.move(to: .init(x: card.center.x + d * (i < 3 ? 0.75 : 1), y: start)); lines.addLine(to: .init(x: card.center.x + d, y: card.center.y)) }
+                for card in t.cards {
+                    for d in [-14.0, 14] {
+                        lines.move(to: .init(x: card.center.x + d * (card.above == t.bar ? 0.75 : 1), y: card.above))
+                        lines.addLine(to: .init(x: card.center.x + d, y: card.center.y))
+                    }
                 }
                 ctx.stroke(lines, with: .color(.white.opacity(0.55)), lineWidth: 1.5)
                 ctx.stroke(bar, with: .color(color), style: .init(lineWidth: 5, lineCap: .round))
@@ -1025,8 +1089,13 @@ struct TileGrid: View {
                 cell(a, i)
                     .scaleEffect(held ? 1.07 : 1)
                     .shadow(color: .black.opacity(held ? 0.4 : 0), radius: 8, y: 5)
-                    .position(held ? drag!.now : slot(i))
+                    .position(held ? drag!.now : layout.slots[i])
                     .zIndex(held ? 1 : 0)
+                if !store.editing && !a.subagents.isEmpty {
+                    TeamButton(agent: a, store: store)
+                        .position(x: layout.slots[i].x + TeamButton.offset.width, y: layout.slots[i].y + TeamButton.offset.height)
+                        .zIndex(2)
+                }
             }
         }
         .frame(width: 3 * tile.width + 2 * gap, height: layout.height)
@@ -1548,12 +1617,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         let testing = args.contains("--selftest") || args.contains("--snapshot") || args.contains("--film") || args.contains("--eventtest")
-            || args.contains("--stresstest") || args.contains("--resizetest") || args.contains("--loadtest")
+            || args.contains("--demo") || args.contains("--stresstest") || args.contains("--resizetest") || args.contains("--loadtest")
         // Tests use separate settings so they never touch yours.
         let testDomain = "local.deckless.test\(getpid())"
         Critter.plain = args.contains("--snapshot") || args.contains("--film")
         store = Store(testing ? UserDefaults(suiteName: testDomain)! : .standard)
-        if testing && !args.contains("--eventtest") { store.compact = false; store.loadDemo() }
+        if testing && !args.contains("--eventtest") { store.compact = false; if args.contains("--demo") || args.contains("--teams") { store.loadTeams() } else { store.loadDemo() } }
         testDefaults = testDomain
 
         let host = ClickThroughHost(rootView: PanelView(
@@ -1600,6 +1669,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in self.panel.orderFrontRegardless(); self.selfTest() }
         } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in MainActor.assumeIsolated { self.snapshots(args[i + 1]) } }
+        } else if args.contains("--demo") {
+            if let v = NSScreen.main?.visibleFrame { panel.setFrameTopLeftPoint(.init(x: v.midX - 200, y: v.maxY - 60)) }
+            panel.orderFrontRegardless()
         } else if args.contains("--stresstest") {
             stressTest()
         } else if let i = args.firstIndex(of: "--film"), args.count > i + 1 {
@@ -1696,7 +1768,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func show() { userHid = false; askedWhileEmpty = store.agents.isEmpty; panel.orderFrontRegardless() }
-    func hide() { userHid = true; askedWhileEmpty = false; panel.orderOut(nil) }
+    func hide() {
+        if CommandLine.arguments.contains("--demo") { finish() }     // the demo has no menu bar icon to come back from
+        userHid = true; askedWhileEmpty = false; panel.orderOut(nil) }
     /// Visible while there are sessions, hidden otherwise.
     func updateVisibility() {
         if store.agents.isEmpty {
@@ -1803,13 +1877,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             check("\(label): drag did not count as a click", opened == after)
         }
         store.compact = false; wait(0.6)
+        let folded = panel.frame.height, clicks = opened
+        let button = NSPoint(x: 14 + tile.width * 1.5 + gap + TeamButton.offset.width, y: folded - 50 - tile.height / 2 - TeamButton.offset.height)
+        click(button)
+        check("team: starts folded, its button unfolds it", store.unfolded.count == 1 && panel.frame.height > folded && opened == clicks)
         click(.init(x: 71, y: panel.frame.height - 222))
         check("card: click opened the subagent's details", store.opened?.sub.name == "Find flaky tests")
         click(.init(x: 24, y: panel.frame.height - 26))
         check("details: back returned to the panel", store.openSub == nil)
         store.compact = true; wait(0.5); store.showSub("2"); wait(0.6)
         check("compact: opening a subagent expands to its details", !store.compact && store.opened?.sub.id == "2")
-        store.openSub = nil
+        store.openSub = nil; wait(0.5)
+        click(.init(x: button.x, y: panel.frame.height - folded + button.y))
+        check("team: the button folds it again", store.unfolded.isEmpty && panel.frame.height == folded)
         store.editing = true; wait(0.6)
         let h = panel.frame.height, first = NSPoint(x: 70, y: h - 130), ids = store.agents.map(\.id)
         let moved = drag(first, 248, 0)
@@ -2022,7 +2102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wait(0.7)
             try? capture()?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name))
         }
+        if CommandLine.arguments.contains("--teams") { save("teams-folded.png"); store.unfolded = Set(store.agents.map(\.id)); save("teams.png"); store.compact = true; save("teams-compact.png"); finish() }
         for (i, k) in [Kind.classic, .cat, .bunny, .bear, .robot, .ghost].enumerated() { store.setKind(k, store.agents[i]) }
+        store.unfolded = [store.agents[1].id]
         save("panel.png")
         store.editing = true; save("edit.png")
         store.selected = store.agents[1].id; save("customize.png")
