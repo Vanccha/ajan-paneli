@@ -1,13 +1,13 @@
-<p align="center"><img src="docs/logo.png" width="128" alt="Agent Panel icon"></p>
-<h1 align="center">Agent Panel</h1>
+<p align="center"><img src="docs/logo.png" width="128" alt="Deckless icon"></p>
+<h1 align="center">Deckless</h1>
 <p align="center">A small macOS panel that shows your Claude Code sessions live, right on your desktop.<br>
 Which one is working, which one is done, which one needs you: at a glance.</p>
-<p align="center"><img src="docs/demo.gif" width="470" alt="Agent Panel in action"></p>
+<p align="center"><img src="docs/demo.gif" width="470" alt="Deckless in action"></p>
 
 ## Why?
 
 Run a few agents at once and you end up touring your windows: is this one done, is that one waiting for my permission?
-Some people buy a Stream Deck for this. Agent Panel does the same job in the corner of your screen, with no extra hardware.
+Some people buy a Stream Deck for this. Deckless does the job in the corner of your screen, no deck required. Hence the name.
 
 ## Features
 
@@ -26,8 +26,8 @@ Some people buy a Stream Deck for this. Agent Panel does the same job in the cor
 You need macOS 14 or later, [Claude Code](https://code.claude.com/docs) and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/Vanccha/agent-panel.git
-cd agent-panel
+git clone https://github.com/Vanccha/deckless.git
+cd deckless
 ./install.sh
 ```
 
@@ -39,7 +39,7 @@ To remove it: `./uninstall.sh`
 ## How it works
 
 ```
-Claude Code ── hooks ──► local Unix socket ──► Agent Panel
+Claude Code ── hooks ──► local Unix socket ──► Deckless
             ◄── claude agents --json ─────────
 ```
 
@@ -58,10 +58,10 @@ When the panel is closed, the hooks exit without doing anything.
 
 `./build.sh` builds it and `./test.sh` runs every test. The whole app lives in [main.swift](main.swift) and has no dependencies.
 
-It is an early version. Ideas and bug reports are welcome in [Issues](https://github.com/Vanccha/agent-panel/issues).
+It is an early version. Ideas and bug reports are welcome in [Issues](https://github.com/Vanccha/deckless/issues).
 
 ---
 
-*Independent project, not affiliated with Anthropic. "Claude" is a trademark of Anthropic.*
+*Independent project, not affiliated with Anthropic or Elgato. "Claude" is a trademark of Anthropic and "Stream Deck" is a trademark of Elgato (Corsair).*
 
 [MIT license](LICENSE)

@@ -953,7 +953,7 @@ struct PanelView: View {
 /// Local socket the hooks report to. Only this user can reach it and nothing is written to disk.
 final class EventSocket {
     static var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AgentPanel")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Deckless")
     }
     private let fd: Int32
 
@@ -1209,7 +1209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let testing = args.contains("--selftest") || args.contains("--snapshot") || args.contains("--film") || args.contains("--eventtest")
             || args.contains("--stresstest") || args.contains("--resizetest") || args.contains("--loadtest")
         // Tests use separate settings so they never touch yours.
-        let testDomain = "local.agentpanel.test\(getpid())"
+        let testDomain = "local.deckless.test\(getpid())"
         Critter.plain = args.contains("--snapshot") || args.contains("--film")
         store = Store(testing ? UserDefaults(suiteName: testDomain)! : .standard)
         if testing && !args.contains("--eventtest") { store.compact = false; store.loadDemo() }
@@ -1295,7 +1295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         explained = true
         let a = NSAlert()
         a.messageText = "Can't open the right Terminal window"
-        a.informativeText = "In System Settings > Privacy & Security > Automation, turn on Terminal for Agent Panel."
+        a.informativeText = "In System Settings > Privacy & Security > Automation, turn on Terminal for Deckless."
         a.addButton(withTitle: "Open Settings"); a.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
@@ -1385,7 +1385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         item.button?.image = image
         item.button?.imagePosition = .imageLeft
-        item.button?.toolTip = "Agent Panel"
+        item.button?.toolTip = "Deckless"
         item.button?.target = self
         item.button?.action = #selector(statusClick)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])

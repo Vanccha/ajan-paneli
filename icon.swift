@@ -1,4 +1,4 @@
-// Agent Panel icon:  swift icon.swift <folder>
+// Deckless icon:  swift icon.swift <folder>
 import AppKit
 
 let out = CommandLine.arguments[1]

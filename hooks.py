@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Agent Panel hooks:  hooks.py install | remove   (backs up the settings file first)"""
+"""Deckless hooks:  hooks.py install | remove   (backs up the settings file first)"""
 import json, os, shutil, sys, time
 F = os.path.realpath(os.path.expanduser("~/.claude/settings.json"))
-CMD = ('S="$HOME/Library/Application Support/AgentPanel/events.sock"; '
+CMD = ('S="$HOME/Library/Application Support/Deckless/events.sock"; '
        'if [ -S "$S" ]; then /usr/bin/nc -U -w 1 "$S" >/dev/null 2>&1; else cat >/dev/null; fi; exit 0')
 EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure",
           "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop", "SessionEnd"]
@@ -14,7 +14,7 @@ d = json.load(open(F))
 hooks = d.get("hooks", {})
 for e in list(hooks):  # drop only this panel's hooks
     for g in hooks[e]:
-        g["hooks"] = [h for h in g.get("hooks", []) if "AgentPanel/events.sock" not in h.get("command", "")]
+        g["hooks"] = [h for h in g.get("hooks", []) if "Deckless/events.sock" not in h.get("command", "")]
     hooks[e] = [g for g in hooks[e] if g["hooks"]]
     if not hooks[e]: del hooks[e]
 if sys.argv[1] == "install":
