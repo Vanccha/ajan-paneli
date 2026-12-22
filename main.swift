@@ -90,7 +90,13 @@ struct Subagent: Identifiable, Equatable {
     var title = ""               // the task its manager gave it
     var status: Status = .working
     var activity = "Getting started"
+    var prompt = ""              // the full instructions, shown in the detail view
+    var result = ""
+    var steps: [Step] = []       // latest last
+    var since = Date()
+    var finished: Date?
     var seen = Date()
+    struct Step: Equatable { let at: Date, text: String }
     var name: String { title.isEmpty ? (type.isEmpty ? "Subagent" : type) : title }
 }
 
@@ -103,7 +109,7 @@ struct Agent: Identifiable {
     var activity = ""
     var pid: Int32?
     var subagents: [Subagent] = []
-    var planned: [(type: String, title: String)] = []   // handed out, not started yet
+    var planned: [(type: String, title: String, prompt: String)] = []   // handed out, not started yet
     var gone: Set<String> = []   // finished subagents, so late events do not bring them back
     var waiter = ""              // subagent that asked for permission (empty for the main agent)
     var listedWaiting = false    // whether Claude's own list has seen this wait too
@@ -163,6 +169,15 @@ final class Store: ObservableObject {
     @Published var selected: String?
     @Published var hovered: String?
     @Published var hoveredSub: String?
+    /// The subagent whose details are open; it stays until you close them.
+    @Published var openSub: String? {
+        didSet {
+            guard let old = oldValue, old != openSub else { return }
+            for a in agents {
+                if let done = a.subagents.first(where: { $0.id == old })?.finished, Date().timeIntervalSince(done) >= goodbye { dismiss(old, of: a.id) }
+            }
+        }
+    }
     @Published private var tints: [String: String]
     @Published private var kinds: [String: String]
     private var order: [String]
@@ -176,8 +191,8 @@ final class Store: ObservableObject {
     var changed: () -> Void = {}
     var alert: (Agent) -> Void = { _ in }
     var needsPoll: () -> Void = {}
-    /// How long a finished subagent keeps smiling before it leaves.
-    var goodbye = 4.0
+    /// How long a finished subagent stays, so its result can still be opened.
+    var goodbye = 60.0
     var open: (Agent) -> Void = { _ in }
     let defaults: UserDefaults
 
@@ -247,7 +262,8 @@ final class Store: ObservableObject {
         let speaks = a.status == .waiting ? a.waiter == sub : (sub.isEmpty || a.status == .working)
 
         if ["Agent", "Task"].contains(tool) {
-            let job = (type: input["subagent_type"] as? String ?? "general-purpose", title: input["description"] as? String ?? "")
+            let job = (type: input["subagent_type"] as? String ?? "general-purpose", title: input["description"] as? String ?? "",
+                       prompt: input["prompt"] as? String ?? "")
             if event == "PreToolUse" { a.planned.append(job) }
             // Finished, failed or refused without ever starting
             else if event.hasPrefix("PostToolUse"), let n = a.planned.firstIndex(where: { $0 == job }) { a.planned.remove(at: n) }
@@ -297,6 +313,8 @@ final class Store: ObservableObject {
             guard let i = a.subagents.firstIndex(where: { $0.id == sub }) else { return }
             a.subagents[i].status = .done
             a.subagents[i].activity = "Finished"
+            a.subagents[i].finished = Date()
+            a.subagents[i].result = (e["last_assistant_message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let id = a.id
             DispatchQueue.main.asyncAfter(deadline: .now() + goodbye) { [weak self] in self?.dismiss(sub, of: id) }
             return
@@ -306,20 +324,25 @@ final class Store: ObservableObject {
         let i = a.subagents.firstIndex { $0.id == sub }!
         // Its first events can arrive before SubagentStart, so match the task whenever it is still missing.
         if a.subagents[i].title.isEmpty, let n = a.planned.firstIndex(where: { $0.type == type }) ?? (event == "SubagentStart" ? a.planned.indices.first : nil) {
-            a.subagents[i].title = a.planned.remove(at: n).title
+            let job = a.planned.remove(at: n)
+            a.subagents[i].title = job.title
+            a.subagents[i].prompt = job.prompt
             a.subagents[i].type = type
         }
         a.subagents[i].seen = Date()
         switch event {
         case "PermissionRequest": a.subagents[i].status = .waiting; a.subagents[i].activity = request(tool, input)
-        case "PreToolUse": a.subagents[i].status = .working; a.subagents[i].activity = describe(tool, input)
+        case "PreToolUse":
+            a.subagents[i].status = .working
+            a.subagents[i].activity = describe(tool, input)
+            a.subagents[i].steps = a.subagents[i].steps.suffix(5) + [.init(at: Date(), text: a.subagents[i].activity)]
         case "PostToolUse", "PostToolUseFailure": a.subagents[i].status = .working
         default: break
         }
     }
 
     private func dismiss(_ sub: String, of id: String) {
-        guard let i = agents.firstIndex(where: { $0.id == id }), agents[i].gone.contains(sub) else { return }
+        guard let i = agents.firstIndex(where: { $0.id == id }), agents[i].gone.contains(sub), openSub != sub else { return }
         agents[i].subagents.removeAll { $0.id == sub }
         if hoveredSub == sub { hoveredSub = nil }
     }
@@ -387,9 +410,15 @@ final class Store: ObservableObject {
         agents.first { $0.id == hovered } ?? agents.first { $0.status == .waiting }
             ?? agents.first { $0.status == .failed }
     }
-    var focusSub: (sub: Subagent, manager: Agent)? {
-        for a in agents { if let s = a.subagents.first(where: { $0.id == hoveredSub }) { return (s, a) } }
+    private func find(_ sub: String?) -> (sub: Subagent, manager: Agent)? {
+        for a in agents { if let s = a.subagents.first(where: { $0.id == sub }) { return (s, a) } }
         return nil
+    }
+    var focusSub: (sub: Subagent, manager: Agent)? { find(hoveredSub) }
+    var opened: (sub: Subagent, manager: Agent)? { find(openSub) }
+    func showSub(_ id: String) {
+        guard compact else { hoveredSub = nil; openSub = id; return }
+        transition { self.hoveredSub = nil; self.openSub = id; self.compact = false }
     }
     func hoverSub(_ id: String, _ on: Bool) {
         if on { hoveredSub = id } else if hoveredSub == id { hoveredSub = nil }
@@ -399,6 +428,7 @@ final class Store: ObservableObject {
     }
     func phase(_ a: Agent) -> Double { Double(a.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 100) * 0.13 }
     func customize(_ id: String?) {
+        openSub = nil
         guard compact else { editing = true; selected = id; return }
         transition { self.compact = false; self.editing = true; self.selected = id }
     }
@@ -422,9 +452,14 @@ final class Store: ObservableObject {
         }
         agents = [a("Checkout flow", "shop-web", .waiting, 48, "Asks to run: npm install stripe"),
                   a("Fix the tests", "api-server", .working, 252, "Running 3 subagents", [
-                    Subagent(id: "1", type: "Explore", title: "Find flaky tests", activity: "Searching the code"),
-                    Subagent(id: "2", type: "general-purpose", title: "Fix the session tests", activity: "Writing session.test.ts"),
-                    Subagent(id: "3", type: "general-purpose", title: "Review the fix", status: .done, activity: "Finished")]),
+                    Subagent(id: "1", type: "Explore", title: "Find flaky tests", activity: "Searching the code",
+                             prompt: "Look through the test suite for tests that fail only sometimes. Check timers, shared state and network calls, and list each one with its file and line.",
+                             steps: [.init(at: .init(timeIntervalSinceNow: -58), text: "Searching the code"), .init(at: .init(timeIntervalSinceNow: -41), text: "Reading session.test.ts"),
+                                     .init(at: .init(timeIntervalSinceNow: -22), text: "Reading clock.ts"), .init(at: .init(timeIntervalSinceNow: -6), text: "Searching the code")],
+                             since: .init(timeIntervalSinceNow: -64)),
+                    Subagent(id: "2", type: "general-purpose", title: "Fix the session tests", activity: "Writing session.test.ts", since: .init(timeIntervalSinceNow: -39)),
+                    Subagent(id: "3", type: "general-purpose", title: "Review the fix", status: .done, activity: "Finished",
+                             since: .init(timeIntervalSinceNow: -50), finished: Date())]),
                   a("Login screen", "mobile-app", .working, 67), a("Update the docs", "api-server", .done, 190),
                   a("Data migration", "shop-web", .failed, 520), a("Logo variations", "brand", .idle, 11520)]
         for x in agents { dress(x, among: agents) }
@@ -658,11 +693,12 @@ struct Critter: View {
 /// The pulsing ring around a tile that needs you.
 struct PulseRing: NSViewRepresentable {
     let color: Color, still: Bool
+    var radius: CGFloat = 24
     func makeNSView(context: Context) -> LoopView { LoopView(frame: .zero) }
     func updateNSView(_ v: LoopView, context: Context) {
         v.layer?.borderColor = NSColor(color).cgColor
         v.layer?.borderWidth = 2.5
-        v.layer?.cornerRadius = 24
+        v.layer?.cornerRadius = radius
         v.layer?.cornerCurve = .continuous
         if still { v.animation = nil; return }
         guard v.animation == nil else { return }
@@ -733,6 +769,7 @@ struct HangingTeam: View {
                         phase: Double(i) * 0.7, sticker: sticker, extras: sub.status == .waiting)
                     .scaleEffect(store.hoveredSub == sub.id ? 1.25 : 1)
                     .contentShape(Rectangle())
+                    .onTapGesture { store.showSub(sub.id) }
                     .onHover { store.hoverSub(sub.id, $0) }
                     .help("\(sub.name): \(sub.activity)")
                     .position(x: (CGFloat(i) + 0.5) * step, y: drop(i) + size * 0.55)
@@ -751,14 +788,11 @@ struct HangingTeam: View {
 }
 
 let tile = CGSize(width: 114, height: 128)
-/// Tiles grow when their agent manages others.
-func tileHeight(_ a: Agent) -> CGFloat { tile.height + (a.subagents.isEmpty ? 0 : HangingTeam.height(21) - 4) }
 let gap: CGFloat = 10
 
 struct TileFace: View {
     let agent: Agent
     @ObservedObject var store: Store
-    var height: CGFloat?         // the row's height; its own when nil
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var body: some View {
@@ -780,7 +814,6 @@ struct TileFace: View {
                 }
                 .padding(.trailing, -3)
             }
-            if !agent.subagents.isEmpty { HangingTeam(agent: agent, store: store).padding(.top, -4) }
             Spacer(minLength: 0)
             Text(agent.name)
                 .font(rounded(13, .bold)).foregroundStyle(Color.ink)
@@ -791,7 +824,7 @@ struct TileFace: View {
                 .lineLimit(1).padding(.top, 1)
         }
         .padding(11)
-        .frame(width: tile.width, height: height ?? tileHeight(agent))
+        .frame(width: tile.width, height: tile.height)
         .background(shape.fill(tint.tile))
         .overlay {
             // Needs you: a pulsing ring outside the tile
@@ -812,28 +845,181 @@ struct TileFace: View {
     }
 }
 
+/// A subagent under its manager: smaller, same color and character.
+struct SubagentCard: View {
+    let sub: Subagent, manager: Agent
+    @ObservedObject var store: Store
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+
+    var body: some View {
+        let tint = store.tint(manager), shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        HStack(spacing: 3) {
+            Critter(kind: store.kind(manager), status: sub.status, skin: tint.skin, width: 32, phase: Double(sub.id.count % 7) * 0.4)
+            Text(sub.name).font(rounded(11, .bold)).foregroundStyle(Color.ink)
+                .lineLimit(2).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 5).padding(.trailing, 6)
+        .frame(width: TileGrid.card.width, height: TileGrid.card.height)
+        .background(shape.fill(tint.tile))
+        .overlay {
+            if sub.status == .waiting {
+                if Critter.plain { RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(sub.status.badge, lineWidth: 2.5).padding(-4) }
+                else { PulseRing(color: sub.status.badge, still: reduceMotion, radius: 17).padding(-4).allowsHitTesting(false) }
+            } else if store.hoveredSub == sub.id {
+                RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(.white.opacity(0.7), lineWidth: 1.5).padding(-4)
+            }
+        }
+        .contentShape(shape)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(sub.name), subagent of \(manager.name), \(sub.status.label)")
+    }
+}
+
+/// Everything known about one subagent.
+struct SubagentDetail: View {
+    let sub: Subagent, manager: Agent
+    @ObservedObject var store: Store
+
+    func section(_ title: String, _ text: String, lines: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(rounded(12, .bold)).foregroundStyle(.white)
+            Text(text).font(rounded(12)).foregroundStyle(.white.opacity(0.8))
+                .lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    var body: some View {
+        let tint = store.tint(manager), s = sub.status
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Critter(kind: store.kind(manager), status: s, skin: tint.skin, width: 60)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(sub.name).font(rounded(15, .bold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    if !sub.type.isEmpty { Text(sub.type).font(rounded(11)).opacity(0.75) }
+                }
+                Spacer(minLength: 0)
+                TimelineView(.periodic(from: .now, by: 1)) { t in
+                    Text("\(s.label) \(elapsed(sub.since, now: sub.finished ?? t.date))")
+                        .font(rounded(11, .bold)).monospacedDigit().fixedSize().foregroundStyle(s.badgeInk)
+                        .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(s.badge))
+                }
+            }
+            .foregroundStyle(Color.ink).padding(12)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(tint.tile))
+
+            HStack(spacing: 8) {
+                Critter(kind: store.kind(manager), status: manager.status, skin: tint.skin, width: 30, extras: false)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Managed by").font(rounded(11)).foregroundStyle(.white.opacity(0.75))
+                    Text(manager.name).font(rounded(12, .bold)).foregroundStyle(.white).lineLimit(1)
+                }
+                Spacer()
+                Button { store.open(manager) } label: {
+                    Text("Open its window").font(rounded(12, .bold)).foregroundStyle(Color.ink)
+                        .padding(.horizontal, 12).frame(height: 26).background(Capsule().fill(.white)).contentShape(Capsule())
+                }
+                .buttonStyle(KeyPress())
+            }
+
+            if s == .done { section("Result", sub.result.isEmpty ? "Finished without a message" : sub.result, lines: 10) }
+            else { section("Right now", sub.activity, lines: 3) }
+            if !sub.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Latest steps").font(rounded(12, .bold)).foregroundStyle(.white)
+                    ForEach(Array(sub.steps.enumerated()), id: \.offset) { _, step in
+                        HStack(spacing: 8) {
+                            Text(elapsed(sub.since, now: step.at)).monospacedDigit().foregroundStyle(.white.opacity(0.65)).frame(width: 34, alignment: .leading)
+                            Text(step.text).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                        }
+                        .font(rounded(12))
+                    }
+                }
+            }
+            if !sub.prompt.isEmpty { section("Task", sub.prompt, lines: 6) }
+        }
+        .padding(.horizontal, 2).padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// A button normally; in edit mode it wiggles, drags to a new place, and a click opens customization.
 struct TileGrid: View {
     @ObservedObject var store: Store
     @State private var drag: (id: String, start: CGPoint, now: CGPoint)?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    /// A row is as tall as its tallest tile.
-    var rows: [CGFloat] {
-        stride(from: 0, to: max(1, store.agents.count), by: 3).map { r in
-            store.agents.dropFirst(r).prefix(3).map(tileHeight).max() ?? tile.height
+    struct Card: Identifiable { let id: String, sub: Subagent?, more: Int, center: CGPoint }
+    struct Team: Identifiable { let id: String, manager: Agent, from: CGPoint, bar: CGFloat, cards: [Card] }
+
+    static let card = CGSize(width: tile.width, height: 50)
+    func column(_ c: Int) -> CGFloat { CGFloat(c) * (tile.width + gap) + tile.width / 2 }
+
+    /// Tiles in rows of three; under each row, the teams of the agents in it hang as smaller cards.
+    var layout: (slots: [CGPoint], teams: [Team], height: CGFloat) {
+        var slots: [CGPoint] = [], teams: [Team] = [], y: CGFloat = 0
+        for r in stride(from: 0, to: store.agents.count, by: 3) {
+            let row = Array(store.agents.dropFirst(r).prefix(3)), bottom = y + tile.height
+            for c in row.indices { slots.append(.init(x: column(c), y: y + tile.height / 2)) }
+            y = bottom
+            // Sorting tiles stays simple: teams step aside while you edit.
+            for (c, a) in row.enumerated() where !store.editing && !a.subagents.isEmpty {
+                let all = a.subagents, shown = all.count > 6 ? Array(all.prefix(5)) : all
+                let count = min(all.count, 6), first = count >= 3 ? 0 : min(max(c - (count - 1) / 2, 0), 3 - count)
+                let bar = y + 13, top = bar + 12
+                let cards = (0..<count).map { i -> Card in
+                    let sub = shown.indices.contains(i) ? shown[i] : nil
+                    return Card(id: sub?.id ?? a.id + "+", sub: sub, more: all.count - shown.count,
+                                center: .init(x: column(i < 3 && count < 3 ? first + i : i % 3),
+                                              y: top + CGFloat(i / 3) * (Self.card.height + 10) + Self.card.height / 2 + (i % 2 == 0 ? 0 : 4)))
+                }
+                teams.append(Team(id: a.id, manager: a, from: .init(x: column(c), y: bottom - 6), bar: bar, cards: cards))
+                y = top + CGFloat((count + 2) / 3) * (Self.card.height + 10) - 10 + 4
+            }
+            y += gap
         }
+        return (slots, teams, max(tile.height, y - gap))
     }
-    func slot(_ i: Int) -> CGPoint {
-        let rows = rows, r = min(i / 3, rows.count - 1)
-        return .init(x: CGFloat(i % 3) * (tile.width + gap) + tile.width / 2,
-                     y: rows[..<r].reduce(0) { $0 + $1 + gap } + rows[r] / 2)
+    func slot(_ i: Int) -> CGPoint { layout.slots[i] }
+
+    /// The control bar and strings between a manager and its cards.
+    func strings(_ teams: [Team]) -> some View {
+        Canvas { ctx, _ in
+            for t in teams {
+                let color = store.tint(t.manager).skin, xs = t.cards.prefix(3).map(\.center.x)
+                var bar = Path(), lines = Path()
+                bar.move(to: t.from); bar.addLine(to: .init(x: t.from.x, y: t.bar))
+                bar.move(to: .init(x: min(xs.min()!, t.from.x) - 18, y: t.bar)); bar.addLine(to: .init(x: max(xs.max()!, t.from.x) + 18, y: t.bar))
+                for (i, card) in t.cards.enumerated() {
+                    let start = i < 3 ? t.bar : t.cards[i - 3].center.y
+                    for d in [-14.0, 14] { lines.move(to: .init(x: card.center.x + d * (i < 3 ? 0.75 : 1), y: start)); lines.addLine(to: .init(x: card.center.x + d, y: card.center.y)) }
+                }
+                ctx.stroke(lines, with: .color(.white.opacity(0.55)), lineWidth: 1.5)
+                ctx.stroke(bar, with: .color(color), style: .init(lineWidth: 5, lineCap: .round))
+            }
+        }
+        .allowsHitTesting(false)
     }
-    func height(_ i: Int) -> CGFloat { rows[min(i / 3, rows.count - 1)] }
 
     var body: some View {
-        let rows = rows
+        let layout = layout
         ZStack(alignment: .topLeading) {
+            strings(layout.teams)
+            ForEach(layout.teams) { t in
+                ForEach(t.cards) { c in
+                    if let sub = c.sub {
+                        Button { store.showSub(sub.id) } label: { SubagentCard(sub: sub, manager: t.manager, store: store) }
+                            .buttonStyle(KeyPress())
+                            .onHover { store.hoverSub(sub.id, $0) }
+                            .position(c.center)
+                    } else {
+                        Text("+\(c.more) more").font(rounded(12, .bold)).foregroundStyle(Color.ink)
+                            .frame(width: Self.card.width, height: Self.card.height)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(store.tint(t.manager).tile))
+                            .position(c.center)
+                    }
+                }
+            }
             ForEach(Array(store.agents.enumerated()), id: \.element.id) { i, a in
                 let held = drag?.id == a.id
                 cell(a, i)
@@ -843,14 +1029,14 @@ struct TileGrid: View {
                     .zIndex(held ? 1 : 0)
             }
         }
-        .frame(width: 3 * tile.width + 2 * gap, height: rows.reduce(-gap) { $0 + $1 + gap })
+        .frame(width: 3 * tile.width + 2 * gap, height: layout.height)
         .coordinateSpace(name: "grid")
     }
 
     @ViewBuilder func cell(_ a: Agent, _ i: Int) -> some View {
         if store.editing {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { t in
-                TileFace(agent: a, store: store, height: height(i))
+                TileFace(agent: a, store: store)
                     .rotationEffect(.degrees(reduceMotion ? 0 :
                         sin(t.date.timeIntervalSinceReferenceDate * 13 + store.phase(a) * 9) * 1.1))
             }
@@ -868,7 +1054,7 @@ struct TileGrid: View {
                 .onEnded { _ in withAnimation(.spring(duration: 0.3)) { drag = nil } })
             .accessibilityAddTraits(.isButton)
         } else {
-            Button { store.activate(a.id) } label: { TileFace(agent: a, store: store, height: height(i)) }
+            Button { store.activate(a.id) } label: { TileFace(agent: a, store: store) }
                 .buttonStyle(KeyPress())
                 .onHover { store.hover(a.id, $0) }
                 .contextMenu {
@@ -983,10 +1169,11 @@ struct PanelView: View {
 
     var header: some View {
         HStack(spacing: 4) {
-            if store.selected != nil {
-                ToolButton(symbol: "chevron.left", title: "Back") { store.selected = nil }.padding(.leading, -6)
+            let detail = !store.editing && store.opened != nil
+            if store.selected != nil || detail {
+                ToolButton(symbol: "chevron.left", title: "Back") { store.selected = nil; store.openSub = nil }.padding(.leading, -6)
             }
-            Text(store.editing ? "Customize" : summary).font(rounded(14, .bold)).foregroundStyle(.white)
+            Text(store.editing ? "Customize" : detail ? "Subagent" : summary).font(rounded(14, .bold)).foregroundStyle(.white)
             Spacer()
             if store.editing {
                 Button { store.selected = nil; store.editing = false } label: {
@@ -1009,6 +1196,8 @@ struct PanelView: View {
             header
             if store.editing, let a = store.agents.first(where: { $0.id == store.selected }) {
                 Customizer(agent: a, store: store)
+            } else if !store.editing, let (sub, manager) = store.opened {
+                SubagentDetail(sub: sub, manager: manager, store: store)
             } else {
                 if store.agents.isEmpty {
                     VStack(spacing: 8) {
@@ -1473,7 +1662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// --trace: prints event names and states (never contents) for debugging.
     func trace(_ what: String) {
         guard CommandLine.arguments.contains("--trace") else { return }
-        let states = store.agents.map { a in a.subagents.map { "[\($0.name): \($0.status.label)]" }.joined() + "\(a.id.prefix(8))=\(a.status.label) owner=\(owner(a.pid)?.localizedName ?? "?")" }
+        let states = store.agents.map { a in a.subagents.map { "[\($0.name): \($0.status.label), \($0.steps.count) steps, task \($0.prompt.count), result \($0.result.count)]" }.joined() + "\(a.id.prefix(8))=\(a.status.label) owner=\(owner(a.pid)?.localizedName ?? "?")" }
         print(what, "->", states.joined(separator: ", "), "| panel visible:", panel.isVisible)
         fflush(stdout)
     }
@@ -1613,7 +1802,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             check("\(label): window drag", drag(p, -100, -60) == .init(x: -100, y: -60))
             check("\(label): drag did not count as a click", opened == after)
         }
-        store.compact = false; store.editing = true; wait(0.6)
+        store.compact = false; wait(0.6)
+        click(.init(x: 71, y: panel.frame.height - 222))
+        check("card: click opened the subagent's details", store.opened?.sub.name == "Find flaky tests")
+        click(.init(x: 24, y: panel.frame.height - 26))
+        check("details: back returned to the panel", store.openSub == nil)
+        store.compact = true; wait(0.5); store.showSub("2"); wait(0.6)
+        check("compact: opening a subagent expands to its details", !store.compact && store.opened?.sub.id == "2")
+        store.openSub = nil
+        store.editing = true; wait(0.6)
         let h = panel.frame.height, first = NSPoint(x: 70, y: h - 130), ids = store.agents.map(\.id)
         let moved = drag(first, 248, 0)
         check("editing: tile moved from 1st to 3rd", store.agents.map(\.id) == [ids[1], ids[2], ids[0]] + ids[3...])
@@ -1754,11 +1951,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         check("terminal: working once allowed", s() == .working)
         hook("PermissionRequest", "s1", bash); hook("PostToolUse", "s1", bash)
         check("working after the allowed tool ran", s() == .working)
-        let task: [String: Any] = ["tool_name": "Agent", "tool_input": ["description": "Find the bug", "subagent_type": "Explore"]]
+        let task: [String: Any] = ["tool_name": "Agent", "tool_input": ["description": "Find the bug", "subagent_type": "Explore", "prompt": "Look everywhere"]]
         func subs() -> [Subagent] { store.agents[0].subagents }
         store.goodbye = 0.1
         hook("PreToolUse", "s1", task); hook("SubagentStart", "s1", ["agent_id": "sub", "agent_type": "Explore"])
-        check("subagent hangs under its manager with its task", subs().map(\.name) == ["Find the bug"] && subs()[0].status == .working)
+        check("subagent hangs under its manager with its task", subs().map(\.name) == ["Find the bug"] && subs()[0].status == .working && subs()[0].prompt == "Look everywhere")
         hook("PreToolUse", "s1", ["agent_id": "sub", "tool_name": "Grep"]); check("subagent shows its own activity", subs()[0].activity == "Searching the code")
         hook("PermissionRequest", "s1", bash.merging(["agent_id": "sub"]) { $1 })
         check("subagent asks: it and its manager both wait", subs()[0].status == .waiting && s() == .waiting)
@@ -1767,8 +1964,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hook("PreToolUse", "s1", ["agent_id": "late", "agent_type": "Plan", "tool_name": "Read"]); check("subagent whose start was missed appears", subs().map(\.name) == ["Find the bug", "Plan"])
         hook("Stop"); check("done", s() == .done)
         hook("PreToolUse", "s1", ["agent_id": "sub", "tool_name": "Read"]); check("background subagent does not undo done", s() == .done)
-        hook("SubagentStop", "s1", ["agent_id": "sub"]); check("finished subagent smiles first", subs().first?.status == .done)
-        wait(0.3); check("then it leaves", subs().map(\.id) == ["late"])
+        store.openSub = "sub"
+        hook("SubagentStop", "s1", ["agent_id": "sub", "last_assistant_message": "Found it"])
+        check("finished subagent keeps its result and steps", subs().first?.status == .done && subs().first?.result == "Found it" && subs().first?.steps.isEmpty == false)
+        wait(0.3); check("it stays while its details are open", subs().count == 2)
+        store.openSub = nil; check("then it leaves", subs().map(\.id) == ["late"])
         hook("PostToolUse", "s1", ["agent_id": "sub", "tool_name": "Read"]); check("late event does not bring it back", subs().map(\.id) == ["late"])
         hook("SubagentStop", "s1", ["agent_id": "late"]); wait(0.3); check("subagent removed", subs().isEmpty)
         store.activate("s1"); check("click marks it seen", s() == .idle)
@@ -1826,7 +2026,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         save("panel.png")
         store.editing = true; save("edit.png")
         store.selected = store.agents[1].id; save("customize.png")
-        store.editing = false; store.selected = nil; store.compact = true
+        store.editing = false; store.selected = nil; store.openSub = "1"; save("subagent.png")
+        store.openSub = nil; store.compact = true
         store.hoveredSub = "1"; save("compact.png")
         store.compact = false; store.agents = []; save("empty.png")
         finish()

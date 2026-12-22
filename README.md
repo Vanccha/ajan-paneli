@@ -12,7 +12,7 @@ Some people buy a Stream Deck for this. Deckless does the job in the corner of y
 ## Features
 
 - **Live status:** a working agent types on its laptop, one that needs you jumps and waves, a finished one smiles, a failed one lies on its back and an idle one sleeps.
-- **Subagents on strings:** when an agent starts subagents, they hang from it like puppets. Hover over one to see its task and what it is doing. It jumps when it needs permission, and smiles before it leaves.
+- **Subagents on strings:** when an agent starts subagents, they hang under it as smaller cards. Click one to see its task, what it is doing, its latest steps and, when it is done, its result.
 - **Compact view:** shrink the panel and only the characters stay on your desktop.
 - **Color is the project, character is the agent:** pick from 8 colors and 6 characters, and drag the tiles into any order.
 - **Click to jump:** in Terminal, only that agent's window and tab come to the front.
@@ -20,6 +20,7 @@ Some people buy a Stream Deck for this. Deckless does the job in the corner of y
 - **Light:** the graphics layer plays the animations. With 6 agents it measured under 1% CPU.
 
 <p align="center"><img src="docs/compact.png" width="350" alt="Compact view"></p>
+<p align="center"><img src="docs/subagent.png" width="390" alt="Details of a subagent"></p>
 <p align="center"><img src="docs/customize.png" width="390" alt="Customizing a tile"></p>
 
 ## Install
