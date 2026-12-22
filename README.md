@@ -23,6 +23,18 @@ Some people buy a Stream Deck for this. Deckless does the job in the corner of y
 
 ## Install
 
+### Let your agent do it
+
+Send this to Claude Code:
+
+```
+Install Deckless on my Mac: https://github.com/Vanccha/deckless
+```
+
+It finds everything it needs in [AGENTS.md](AGENTS.md).
+
+### Or do it yourself
+
 You need macOS 14 or later, [Claude Code](https://code.claude.com/docs) and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash

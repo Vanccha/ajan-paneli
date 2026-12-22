@@ -155,6 +155,8 @@ final class Store: ObservableObject {
     /// Sessions heard from a hook but not yet seen in Claude's list.
     private var unlisted: [String: Agent] = [:]
     private var lastEvent: [String: Date] = [:]
+    /// Without a working `claude agents --json`, the hooks alone decide which sessions exist.
+    var hooksOnly = false
     /// Sessions that just closed: Claude's list may still show them for a few seconds.
     private var ended: [String: Date] = [:]
     var changed: () -> Void = {}
@@ -253,7 +255,9 @@ final class Store: ObservableObject {
             return
         default: break
         }
-        if let i { agents[i] = a } else { unlisted[id] = a; needsPoll() }
+        if let i { agents[i] = a }
+        else if hooksOnly { dress(a, among: agents + [a]); agents.append(a) }
+        else { unlisted[id] = a; needsPoll() }
         if i != nil && a.status != before { alert(a) }
     }
 
@@ -996,7 +1000,7 @@ final class EventSocket {
 final class Poller {
     let store: Store
     private let queue = DispatchQueue(label: "sessions")
-    private var running = false, again = false
+    private var running = false, again = false, listed = false
     private var next = Date.distantPast
     private var timer: Timer?
 
@@ -1016,13 +1020,15 @@ final class Poller {
 
     static var claude: String? {
         let home = NSHomeDirectory()
-        return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        // install.sh saves where it found claude, so npm, nvm and other setups work too.
+        let saved = UserDefaults.standard.string(forKey: "claudePath") ?? ""
+        return [saved, "\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     func poll() {
         if running { again = true; return }
-        guard let path = Self.claude else { return }
+        guard let path = Self.claude else { store.hooksOnly = true; return }
         running = true
         let started = Date()
         queue.async {
@@ -1044,7 +1050,11 @@ final class Poller {
             }
             DispatchQueue.main.async {
                 // If the command failed, keep what we have.
-                if let list { self.store.merge(list, polledAt: started) }
+                if let list {
+                    self.store.hooksOnly = false
+                    self.listed = true
+                    self.store.merge(list, polledAt: started)
+                } else if !self.listed { self.store.hooksOnly = true }
                 self.running = false
                 self.next = Date().addingTimeInterval(self.store.agents.contains { $0.status == .waiting } ? 2 : 10)
                 if self.again { self.again = false; self.poll() }
@@ -1616,6 +1626,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         list([]); check("all closed", store.agents.isEmpty)
         hook("Stop", "s3", ["last_assistant_message": String(repeating: "x", count: 1_000_000)])
         list([("s3", "idle")]); check("1 MB event went through", s("s3") == .done)
+        store.hooksOnly = true
+        hook("UserPromptSubmit", "s4"); check("no claude command: hooks alone show the session", s("s4") == .working)
+        hook("SessionEnd", "s4"); check("no claude command: closed session is gone", s("s4") == nil)
         print("alerts:", alerts.map(\.label))
         unlink(path)
         finish()
