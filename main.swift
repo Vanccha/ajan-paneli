@@ -169,6 +169,7 @@ final class Store: ObservableObject {
     @Published var selected: String?
     @Published var hovered: String?
     @Published var hoveredSub: String?
+    @Published var hoveredClose: String?
     /// Managers whose team is unfolded in the full panel. Teams start folded.
     @Published var unfolded: Set<String> = []
     /// The subagent whose details are open; it stays until you close them.
@@ -190,6 +191,9 @@ final class Store: ObservableObject {
     var hooksOnly = false
     /// Sessions that just closed: Claude's list may still show them for a few seconds.
     private var ended: [String: Date] = [:]
+    /// Agents you removed from the panel. The session stays open; its card returns when it works or needs you.
+    private var parked: [String: Agent] = [:]
+    @Published private(set) var hidden: Set<String> { didSet { defaults.set(Array(hidden), forKey: "hidden") } }
     var changed: () -> Void = {}
     var alert: (Agent) -> Void = { _ in }
     var needsPoll: () -> Void = {}
@@ -204,6 +208,7 @@ final class Store: ObservableObject {
         tints = d.dictionary(forKey: "colors") as? [String: String] ?? [:]
         kinds = d.dictionary(forKey: "characters") as? [String: String] ?? [:]
         order = d.stringArray(forKey: "order") ?? []
+        hidden = Set(d.stringArray(forKey: "hidden") ?? [])
     }
 
     // MARK: Appearance
@@ -236,6 +241,21 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Working agents and agents that need an answer always stay visible.
+    func canDismiss(_ a: Agent) -> Bool { a.status != .working && a.status != .waiting }
+    func dismissAgent(_ id: String) {
+        guard let i = agents.firstIndex(where: { $0.id == id }), canDismiss(agents[i]) else { return }
+        parked[id] = agents[i]
+        hidden.insert(id)
+        hovered = nil; hoveredClose = nil
+        agents.remove(at: i)
+    }
+    func showHidden() {
+        let back = Array(parked.values)
+        parked = [:]; hidden = []
+        agents += back
+    }
+
     // MARK: Live state
 
     private func set(_ a: inout Agent, _ s: Status) {
@@ -253,7 +273,7 @@ final class Store: ObservableObject {
         guard let id = e["session_id"] as? String, let event = e["hook_event_name"] as? String else { return }
         let i = agents.firstIndex { $0.id == id }
         let cwd = e["cwd"] as? String ?? ""
-        var a = i.map { agents[$0] } ?? unlisted[id] ?? Agent(id: id, name: projectName(cwd), project: projectName(cwd))
+        var a = i.map { agents[$0] } ?? parked[id] ?? unlisted[id] ?? Agent(id: id, name: projectName(cwd), project: projectName(cwd))
         let before = a.status
         if event != "SessionEnd" { ended[id] = nil }
         lastEvent[id] = Date()
@@ -293,6 +313,7 @@ final class Store: ObservableObject {
             set(&a, .idle)
         case "SessionEnd":
             unlisted[id] = nil
+            parked[id] = nil; hidden.remove(id)
             lastEvent[id] = nil
             ended[id] = Date()
             if let i { agents.remove(at: i) }
@@ -301,6 +322,12 @@ final class Store: ObservableObject {
         default: break
         }
         if let i { agents[i] = a }
+        else if parked[id] != nil {
+            guard !canDismiss(a) else { parked[id] = a; return }
+            parked[id] = nil; hidden.remove(id)
+            agents.append(a)
+            alert(a)
+        }
         else if hooksOnly { dress(a, among: agents + [a]); agents.append(a) }
         else { unlisted[id] = a; needsPoll() }
         if i != nil && a.status != before { alert(a) }
@@ -356,7 +383,7 @@ final class Store: ObservableObject {
         for item in list {
             guard let id = item["sessionId"] as? String ?? item["id"] as? String, ended[id] == nil else { continue }
             let cwd = item["cwd"] as? String ?? "", project = projectName(cwd)
-            let known = agents.first { $0.id == id } ?? unlisted[id]
+            let known = agents.first { $0.id == id } ?? parked[id] ?? unlisted[id]
             var a = known ?? Agent(id: id, name: project, project: project)
             let isNew = !agents.contains { $0.id == id }, before = a.status
             // Keep the project and its color even if the folder changes mid-session.
@@ -390,6 +417,10 @@ final class Store: ObservableObject {
             // A subagent whose end was missed must not hang there forever.
             if a.status != .working && a.status != .waiting { a.subagents.removeAll { Date().timeIntervalSince($0.seen) > 900 } }
             unlisted[id] = nil
+            if hidden.contains(id) {
+                if canDismiss(a) { parked[id] = a; continue }
+                parked[id] = nil; hidden.remove(id)
+            }
             if !isNew && a.status != before { alerts.append(a) }
             next.append(a)
         }
@@ -400,7 +431,10 @@ final class Store: ObservableObject {
         for a in next { dress(a, among: next) }
         let ids = Set(next.map(\.id))
         unlisted = unlisted.filter { k, _ in (lastEvent[k].map { Date().timeIntervalSince($0) < 600 }) ?? false }
-        lastEvent = lastEvent.filter { ids.contains($0.key) || unlisted[$0.key] != nil }
+        let open = Set(list.compactMap { $0["sessionId"] as? String ?? $0["id"] as? String })
+        parked = parked.filter { open.contains($0.key) }
+        if !hidden.isSubset(of: open) { hidden.formIntersection(open) }
+        lastEvent = lastEvent.filter { ids.contains($0.key) || unlisted[$0.key] != nil || parked[$0.key] != nil }
         if let s = selected, !ids.contains(s) { selected = nil }
         agents = next
         alerts.forEach(alert)
@@ -871,6 +905,26 @@ struct TileFace: View {
     }
 }
 
+/// Removes a card from the panel. The session itself stays open.
+struct CloseButton: View {
+    let id: String
+    @ObservedObject var store: Store
+    var size: CGFloat = 22
+    var body: some View {
+        Button { store.dismissAgent(id) } label: {
+            Image(systemName: "xmark").font(.system(size: size * 0.42, weight: .black)).foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Circle().fill(Color.ink))
+                .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(KeyPress())
+        .onHover { if $0 { store.hoveredClose = id } else if store.hoveredClose == id { store.hoveredClose = nil } }
+        .help("Hide until it works again")
+        .accessibilityLabel("Hide until it works again")
+    }
+}
+
 /// Shows how many subagents an agent has; unfolds and folds their cards.
 struct TeamButton: View {
     let agent: Agent
@@ -1091,6 +1145,11 @@ struct TileGrid: View {
                     .shadow(color: .black.opacity(held ? 0.4 : 0), radius: 8, y: 5)
                     .position(held ? drag!.now : layout.slots[i])
                     .zIndex(held ? 1 : 0)
+                if !store.editing && store.canDismiss(a) && (store.hovered == a.id || store.hoveredClose == a.id) {
+                    CloseButton(id: a.id, store: store)
+                        .position(x: layout.slots[i].x - tile.width / 2 + 7, y: layout.slots[i].y - tile.height / 2 + 7)
+                        .zIndex(3)
+                }
                 if !store.editing && !a.subagents.isEmpty {
                     TeamButton(agent: a, store: store)
                         .position(x: layout.slots[i].x + TeamButton.offset.width, y: layout.slots[i].y + TeamButton.offset.height)
@@ -1127,6 +1186,7 @@ struct TileGrid: View {
                 .buttonStyle(KeyPress())
                 .onHover { store.hover(a.id, $0) }
                 .contextMenu {
+                    if store.canDismiss(a) { Button("Hide until it works again") { store.dismissAgent(a.id) } }
                     Button("Change color and character") { store.customize(a.id) }
                     Button("Rearrange tiles") { store.customize(nil) }
                 }
@@ -1224,7 +1284,7 @@ struct PanelView: View {
         let n = store.agents.filter { $0.status.needsYou }.count
         let w = store.agents.filter { $0.status == .working }.count
         if n > 0 { return "\(n) \(n == 1 ? "agent needs" : "agents need") you" }
-        if store.agents.isEmpty { return "No open sessions" }
+        if store.agents.isEmpty { return store.hidden.isEmpty ? "No open sessions" : "\(store.hidden.count) hidden" }
         return w > 0 ? "\(w) \(w == 1 ? "agent" : "agents") working" : "No agents working"
     }
 
@@ -1271,7 +1331,7 @@ struct PanelView: View {
                 if store.agents.isEmpty {
                     VStack(spacing: 8) {
                         Critter(kind: .classic, status: .idle, skin: Tint.orange.skin, width: 60, sticker: true)
-                        Text("Start a Claude Code session and it shows up here")
+                        Text(store.hidden.isEmpty ? "Start a Claude Code session and it shows up here" : "Hidden agents come back when they work again")
                             .font(rounded(12, .semibold)).foregroundStyle(.white.opacity(0.85))
                     }
                     .frame(maxWidth: .infinity, minHeight: tile.height)
@@ -1316,6 +1376,9 @@ struct PanelView: View {
                         .animation(.spring(duration: 0.25, bounce: 0.5), value: store.hovered)
                         .contentShape(Rectangle())
                         .onTapGesture { store.activate(a.id) }
+                        .overlay(alignment: .topLeading) {
+                            if store.canDismiss(a) && store.hovered == a.id { CloseButton(id: a.id, store: store, size: 17) }
+                        }
                         .onHover { store.hover(a.id, $0) }
                         .accessibilityElement()
                         .accessibilityLabel("\(a.name), \(a.project), \(a.status.label)")
@@ -1823,11 +1886,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 ("Start with Mac", #selector(toggleLogin)), ("Quit", #selector(quit))] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
+            if action == #selector(openCustomize), !store.hidden.isEmpty {
+                menu.addItem(withTitle: "Show \(store.hidden.count) hidden", action: #selector(showHidden), keyEquivalent: "").target = self
+            }
             if action == #selector(toggleSound) { item.state = store.defaults.bool(forKey: "muted") ? .off : .on }
             if action == #selector(toggleLogin) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         }
         if let b = statusItem?.button { menu.popUp(positioning: nil, at: .init(x: 0, y: b.bounds.maxY + 4), in: b) }
     }
+    @objc func showHidden() { store.showHidden(); show() }
     @objc func toggle() { panel.isVisible ? hide() : show() }
     @objc func toggleSound() { store.defaults.set(!store.defaults.bool(forKey: "muted"), forKey: "muted") }
     @objc func toggleLogin() {
@@ -1904,6 +1971,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let same = store.agents.filter { $0.project == a.project }
         check("color applied to every agent in the project", same.count == 2 && same.allSatisfy { store.tint($0) == .purple })
         check("character changed only for that agent", same.filter { store.kind($0) == .robot }.count == 1)
+        store.editing = false; wait(0.6)
+        let last = store.agents[5], opens = opened
+        store.hovered = last.id; wait(0.3)
+        click(.init(x: 14 + 2 * (tile.width + gap) + 7, y: panel.frame.height - (50 + tile.height + gap + 7)))
+        check("close button hides the card without opening it", !store.agents.contains { $0.id == last.id } && opened == opens)
+        store.showHidden(); check("hidden agents can be brought back", store.agents.contains { $0.id == last.id })
         let again = Store(UserDefaults(suiteName: testDefaults)!)
         again.merge(ids.map { ["sessionId": $0, "cwd": "/x/" + $0.split(separator: "/")[0], "status": "idle"] }, polledAt: Date())
         check("choices and order remembered after reopening", again.agents.map(\.id) == store.agents.map(\.id)
@@ -2061,6 +2134,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         list([]); check("all closed", store.agents.isEmpty)
         hook("Stop", "s3", ["last_assistant_message": String(repeating: "x", count: 1_000_000)])
         list([("s3", "idle")]); check("1 MB event went through", s("s3") == .done)
+        list([("s3", "idle"), ("s5", "busy")])
+        store.dismissAgent("s5"); check("a working agent cannot be hidden", s("s5") == .working)
+        store.dismissAgent("s3"); check("finished agent is hidden", s("s3") == nil && store.hidden == ["s3"])
+        list([("s3", "idle"), ("s5", "busy")]); hook("SubagentStop", "s3", ["agent_id": "old"])
+        check("it stays hidden while idle", s("s3") == nil)
+        let reopened = Store(store.defaults)
+        reopened.merge([["sessionId": "s3", "cwd": "/x/project", "status": "idle"], ["sessionId": "s5", "cwd": "/x/project", "status": "busy"]], polledAt: Date())
+        check("it stays hidden after a restart", reopened.agents.map(\.id) == ["s5"])
+        hook("UserPromptSubmit", "s3"); check("it comes back when it works", s("s3") == .working && store.hidden.isEmpty)
+        hook("Stop", "s3"); store.dismissAgent("s3"); list([("s3", "waiting"), ("s5", "busy")])
+        check("it comes back when it needs you", s("s3") == .waiting)
+        list([("s3", "idle"), ("s5", "busy")]); store.dismissAgent("s3"); list([("s5", "busy")])
+        check("a closed session is forgotten", store.hidden.isEmpty)
         store.hooksOnly = true
         hook("UserPromptSubmit", "s4"); check("no claude command: hooks alone show the session", s("s4") == .working)
         hook("SessionEnd", "s4"); check("no claude command: closed session is gone", s("s4") == nil)
@@ -2106,6 +2192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (i, k) in [Kind.classic, .cat, .bunny, .bear, .robot, .ghost].enumerated() { store.setKind(k, store.agents[i]) }
         store.unfolded = [store.agents[1].id]
         save("panel.png")
+        store.hovered = store.agents[3].id; save("close.png"); store.hovered = nil
         store.editing = true; save("edit.png")
         store.selected = store.agents[1].id; save("customize.png")
         store.editing = false; store.selected = nil; store.openSub = "1"; save("subagent.png")

@@ -13,6 +13,7 @@ Some people buy a Stream Deck for this. Deckless does the job in the corner of y
 
 - **Live status:** a working agent types on its laptop, one that needs you jumps and waves, a finished one smiles, a failed one lies on its back and an idle one sleeps.
 - **Subagents on strings:** an agent that manages others shows how many. Click the number and they unfold as smaller cards hanging under it. Click a card to see its task, what it is doing, its latest steps and, when it is done, its result.
+- **Hide what you are done with:** hover over a card and press the close button. The session stays open, and its card comes back when it works again or needs you.
 - **Compact view:** shrink the panel and only the characters stay on your desktop.
 - **Color is the project, character is the agent:** pick from 8 colors and 6 characters, and drag the tiles into any order.
 - **Click to jump:** in Terminal, only that agent's window and tab come to the front.
